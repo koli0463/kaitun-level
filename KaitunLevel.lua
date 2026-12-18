@@ -285,6 +285,7 @@ local Runtime = {
     HasValk = false,
     HasGodhuman = false,
     ActiveTask = "Starting...",
+    BananaMission = "",
 }
 
 -- Live Status & Priority Automation Loop
@@ -380,7 +381,8 @@ task.spawn(function()
             end
 
             Runtime.ActiveTask = taskLabel
-            ui:SetHeroTitle("CORE STATUS • " .. taskLabel)
+            local displayStatus = (Runtime.BananaMission ~= "" and Runtime.BananaMission) or taskLabel
+            ui:SetHeroTitle("CORE STATUS • " .. displayStatus)
 
             cLevel:Set(lvl >= 2550, "Lv. " .. tostring(lvl))
             cRace:Set(isV3, race .. (isV3 and " (V3)" or " (V1/V2)"))
@@ -612,9 +614,10 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         end
     end)
 
-    -- Auto-hide Banana's default Kaitun UI so only Kaitun Level UI is shown
+    -- Auto-hide Banana's default Kaitun UI & scrape its Active Mission status
     task.spawn(function()
         local CoreGui = game:GetService("CoreGui")
+        local bananaGui = nil
         for _ = 1, 30 do
             task.wait(1)
             for _, root in ipairs({(gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui")}) do
@@ -624,13 +627,38 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
                             for _, desc in ipairs(sg:GetDescendants()) do
                                 if desc:IsA("TextLabel") and string.find(desc.Text or "", "Banana Cat") then
                                     sg.Enabled = false
-                                    return
+                                    bananaGui = sg
+                                    break
                                 end
+                            end
+                        end
+                        if bananaGui then break end
+                    end
+                end
+                if bananaGui then break end
+            end
+            if bananaGui then break end
+        end
+
+        while bananaGui and bananaGui.Parent do
+            pcall(function()
+                local foundMission = ""
+                for _, desc in ipairs(bananaGui:GetDescendants()) do
+                    if desc:IsA("TextLabel") then
+                        local t = desc.Text or ""
+                        if string.find(t, "Farming") or string.find(t, "Quest:") or string.find(t, "Waiting")
+                            or string.find(t, "Sea ") or string.find(t, "Idle") or string.find(t, "Race") then
+                            if #t > #foundMission and #t < 90 then
+                                foundMission = t
                             end
                         end
                     end
                 end
-            end
+                if foundMission ~= "" then
+                    Runtime.BananaMission = foundMission
+                end
+            end)
+            task.wait(2)
         end
     end)
 end
