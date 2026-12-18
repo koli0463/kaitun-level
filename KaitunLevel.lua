@@ -91,6 +91,8 @@ getgenv().KaitunState = getgenv().KaitunState or {
     IdleFarmLevel = true,
     AutoBuyFruits = true,
     AutoExecute = true,
+    WebhookEnabled = true,
+    WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -148,6 +150,9 @@ end)
 ui:AddManualToggle("Auto Execute (Khi Hop / Đổi Sea)", "Tự chạy lại Kaitun Level sau khi teleport", getgenv().KaitunState.AutoExecute, function(v)
     getgenv().KaitunState.AutoExecute = v
     getgenv().AUTO_REEXEC_KAITUN = v
+end)
+ui:AddManualToggle("Discord Webhook (5 phút/lần)", "Gửi báo cáo trạng thái Kaitun về Discord Webhook", getgenv().KaitunState.WebhookEnabled, function(v)
+    getgenv().KaitunState.WebhookEnabled = v
 end)
 
 -- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
@@ -502,6 +507,44 @@ task.spawn(function()
     end
 end)
 
+-- Discord Webhook Reporter (every 5 minutes)
+task.spawn(function()
+    local req = request or http_request or (syn and syn.request)
+    if not req then return end
+    while task.wait(300) do
+        if getgenv().KaitunState and getgenv().KaitunState.WebhookEnabled and getgenv().KaitunState.WebhookUrl ~= "" then
+            pcall(function()
+                local data = lp:FindFirstChild("Data")
+                local beli = data and data:FindFirstChild("Beli") and data.Beli.Value or 0
+                local frags = data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0
+                local payload = HttpService:JSONEncode({
+                    username = "Kaitun Level",
+                    embeds = {{
+                        title = "Kaitun Status • " .. lp.Name,
+                        color = 3719160,
+                        fields = {
+                            { name = "Level", value = tostring(Runtime.Level), inline = true },
+                            { name = "Race", value = tostring(Runtime.Race) .. (Runtime.IsV3 and " (V3)" or ""), inline = true },
+                            { name = "Pull Lever", value = Runtime.PulledLever and "ĐÃ GẠT" or "CHƯA GẠT", inline = true },
+                            { name = "rip_indra", value = "Stage " .. tostring(Runtime.V4Stage), inline = true },
+                            { name = "Mirror Fractal", value = "x" .. tostring(Runtime.MirrorCount), inline = true },
+                            { name = "Valkyrie Helm", value = Runtime.HasValk and "Có" or "Thiếu", inline = true },
+                            { name = "Beli / Frags", value = "$" .. tostring(beli) .. " / " .. tostring(frags), inline = false },
+                            { name = "Task", value = tostring(Runtime.ActiveTask), inline = false },
+                        }
+                    }}
+                })
+                req({
+                    Url = getgenv().KaitunState.WebhookUrl,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body = payload
+                })
+            end)
+        end
+    end
+end)
+
 -- Deploy Banana kaitunbf (Enabled by default unless getgenv().ENABLE_BANANA_KAITUN == false)
 if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAUNCHED then
     getgenv().__BANANA_KAITUN_LAUNCHED = true
@@ -518,8 +561,8 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         BlockAcc = false,
         BlackScreen = false,
         FarmBoneForx2EXP = false,
-        WebhookEnabled = false,
-        WebhookUrl = "",
+        WebhookEnabled = true,
+        WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
         WebhookIntervalMinutes = 5,
         GetItems = {
             Sword = {
