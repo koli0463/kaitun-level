@@ -105,13 +105,18 @@ local cIndra  = ui:AddCoreStatus("rip_indra", "Stage ?", false)
 local cMirror = ui:AddCoreStatus("Mirror Fractal", "Checking...", false)
 local cValk   = ui:AddCoreStatus("Valkyrie Helm", "Checking...", false)
 
--- 2) BOTTOM SECTION: Items & Melee Checks
+-- 2) BOTTOM SECTION: Items, Melee & Session Stats
+local iBeli     = ui:AddItemStatus("Beli: $0", true)
+local iFrags    = ui:AddItemStatus("Fragments: 0", true)
+local iSession  = ui:AddItemStatus("Session: 00:00", true)
 local iGodhuman = ui:AddItemStatus("Godhuman", false)
 local iSkull    = ui:AddItemStatus("Skull Guitar", false)
 local iCDK      = ui:AddItemStatus("CDK", false)
 local iKabucha  = ui:AddItemStatus("Kabucha", false)
 local iHallow   = ui:AddItemStatus("Hallow Scythe", false)
 local iSpikey   = ui:AddItemStatus("Spikey Trident", false)
+
+local sessionStart = os.clock()
 
 -- 3) MANUAL TAB TOGGLES
 ui:AddManualToggle("Auto rip_indra (Ưu tiên #1)", "Đánh rip_indra & tự kích hoạt Sealed King", getgenv().KaitunState.AutoRipIndra, function(v)
@@ -320,6 +325,13 @@ task.spawn(function()
             local mirrorCnt = owned["Mirror Fractal"] or 0
             local hasValk = (owned["Valkyrie Helm"] or 0) > 0
 
+            local elapsed = math.floor(os.clock() - sessionStart)
+            local mins = math.floor(elapsed / 60)
+            local secs = elapsed % 60
+            iBeli:Set(true, "Beli: $" .. tostring(beli))
+            iFrags:Set(true, "Frags: " .. tostring(data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0))
+            iSession:Set(true, string.format("Session: %02d:%02d", mins, secs))
+
             Runtime.Level = lvl
             Runtime.Race = race
             Runtime.IsV3 = isV3
@@ -499,6 +511,28 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         end)
         if not okB then
             warn("[KaitunLevel] Banana kaitunbf error:", tostring(errB))
+        end
+    end)
+
+    -- Auto-hide Banana's default Kaitun UI so only Kaitun Level UI is shown
+    task.spawn(function()
+        local CoreGui = game:GetService("CoreGui")
+        for _ = 1, 30 do
+            task.wait(1)
+            for _, root in ipairs({(gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui")}) do
+                if root then
+                    for _, sg in ipairs(root:GetChildren()) do
+                        if sg:IsA("ScreenGui") and sg.Name ~= "KaitunLevelUI" then
+                            for _, desc in ipairs(sg:GetDescendants()) do
+                                if desc:IsA("TextLabel") and string.find(desc.Text or "", "Banana Cat") then
+                                    sg.Enabled = false
+                                    return
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end
     end)
 end
