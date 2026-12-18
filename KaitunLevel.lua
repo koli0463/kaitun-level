@@ -89,6 +89,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     SafeZoneChalice = true,
     SmartHop = false,     -- Optional aggressive hop override (Banana AutoHop handles normal hops)
     IdleFarmLevel = true,
+    AutoBuyFruits = true,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -139,6 +140,9 @@ ui:AddManualToggle("Force Priority Hop (Sea 3)", "Ép nhảy server tìm rip_ind
 end)
 ui:AddManualToggle("Banana Kaitun (Items & Idle Level)", "Chạy Banana kaitunbf cày Items + Farm Level khi nhàn rỗi", getgenv().KaitunState.IdleFarmLevel, function(v)
     getgenv().KaitunState.IdleFarmLevel = v
+end)
+ui:AddManualToggle("Auto Buy Fruit (Shop & Mirage)", "Tự mua Lightning/Rumble, Kitsune, Dragon, Control, Venom", getgenv().KaitunState.AutoBuyFruits, function(v)
+    getgenv().KaitunState.AutoBuyFruits = v
 end)
 
 -- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
@@ -444,6 +448,51 @@ task.spawn(function()
                 ui:SetHeroTitle("CORE STATUS • CHALICE SAFEZONE ACTIVE!")
                 char.HumanoidRootPart.CFrame = safeCF
             end
+        end
+    end
+end)
+
+-- Auto Buy Target Fruits (Normal Shop & Mirage Stock)
+task.spawn(function()
+    local TARGET_FRUITS = { "lightning", "rumble", "kitsune", "dragon", "control", "venom" }
+    local function isTargetFruit(name)
+        local low = string.lower(tostring(name or ""))
+        for _, kw in ipairs(TARGET_FRUITS) do
+            if string.find(low, kw, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    while task.wait(15) do
+        if getgenv().KaitunState and getgenv().KaitunState.AutoBuyFruits then
+            pcall(function()
+                local data = lp:FindFirstChild("Data")
+                local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
+                local currentFruit = data and data:FindFirstChild("DevilFruit") and tostring(data.DevilFruit.Value) or ""
+
+                for _, isMirage in ipairs({ false, true }) do
+                    local okStock, stock = pcall(function()
+                        return CommF:InvokeServer("GetFruits", isMirage)
+                    end)
+                    if okStock and type(stock) == "table" then
+                        for _, fruit in ipairs(stock) do
+                            if type(fruit) == "table" and fruit.OnSale and isTargetFruit(fruit.Name) then
+                                local price = tonumber(fruit.Price) or 0
+                                if beli >= price and currentFruit ~= fruit.Name then
+                                    local okBuy, resBuy = pcall(function()
+                                        return CommF:InvokeServer("PurchaseRawFruit", fruit.Name, isMirage)
+                                    end)
+                                    print("[AutoBuyFruit]", isMirage and "Mirage" or "Normal", fruit.Name, "ok:", okBuy, resBuy)
+                                    beli = beli - price
+                                    currentFruit = fruit.Name
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
         end
     end
 end)
