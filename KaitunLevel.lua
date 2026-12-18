@@ -1,13 +1,13 @@
 --[[
-    Kaitun Level — Personal Blox Fruits Kaitun Controller
+    Kaitun Level — Personal Blox Fruits Kaitun Controller (Integrated with Banana kaitunbf)
     Priority Order:
       1. Chalice Protection (SafeZone)
-      2. rip_indra + Sealed King (Priority #1)
+      2. rip_indra + Sealed King (Priority #1: Stage 0 -> Stage 3)
       3. Race V3 (Wenlocktoad)
       4. Dough King (ONLY if rip_indra Stage >= 1 AND missing Mirror Fractal)
       5. Mirage Island + Blue Gear + Pull Lever
-      6. Items & Haki (including Kabucha, Skull Guitar, CDK, Godhuman)
-      7. Idle Fallback -> Farm Level
+      6. Items & Haki via Banana kaitunbf (including Kabucha, Skull Guitar, CDK, Godhuman)
+      7. Idle Fallback -> Farm Level via Banana kaitunbf
 ]]
 
 repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer
@@ -15,43 +15,86 @@ repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 
 local lp = Players.LocalPlayer
-local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local CommF = Remotes:WaitForChild("CommF_")
+local CommE = Remotes:FindFirstChild("CommE")
+
+local DEFAULT_UI_URL = "https://raw.githubusercontent.com/koli0463/kaitun-level/main/KaitunUI.lua"
+local DEFAULT_MAIN_URL = "https://raw.githubusercontent.com/koli0463/kaitun-level/main/KaitunLevel.lua"
 
 -- FPS Cap 30
 if setfpscap then
     pcall(setfpscap, 30)
 end
 
--- Load KaitunUI Library (replace RAW_UI_URL with your GitHub raw link after pushing)
-local RAW_UI_URL = getgenv().KAITUN_UI_URL or ""
+-- Auto-resolve Banana Key from getgenv().Key or workspace verified_key.txt
+if (type(getgenv().Key) ~= "string" or getgenv().Key == "") and isfile and isfile("verified_key.txt") then
+    pcall(function()
+        local savedKey = string.gsub(readfile("verified_key.txt"), "%s+", "")
+        if #savedKey > 0 then
+            getgenv().Key = savedKey
+        end
+    end)
+end
+getgenv().Key = getgenv().Key or ""
+
+-- Auto-select Team if not spawned yet (helps fresh Level 1 accounts start immediately)
+if lp.Team == nil then
+    pcall(function()
+        CommF:InvokeServer("SetTeam", "Pirates")
+    end)
+end
+
+-- Persist KaitunLevel across server hops / sea teleports
+if getgenv().AUTO_REEXEC_KAITUN ~= false and not getgenv().__KAITUN_QOT_SET then
+    local qot = queue_on_teleport or (syn and syn.queue_on_teleport)
+    if qot then
+        getgenv().__KAITUN_QOT_SET = true
+        pcall(function()
+            qot(string.format(
+                'getgenv().Key = %q; loadstring(game:HttpGet(%q))()',
+                tostring(getgenv().Key),
+                DEFAULT_MAIN_URL
+            ))
+        end)
+    end
+end
+
+-- Load KaitunUI Library
+local RAW_UI_URL = getgenv().KAITUN_UI_URL or DEFAULT_UI_URL
 local KaitunUI
-if RAW_UI_URL ~= "" then
-    KaitunUI = loadstring(game:HttpGet(RAW_UI_URL))()
+local okUI, uiRes = pcall(function()
+    return loadstring(game:HttpGet(RAW_UI_URL))()
+end)
+if okUI and type(uiRes) == "table" then
+    KaitunUI = uiRes
 elseif isfile and isfile("KaitunUI.lua") then
     KaitunUI = loadfile("KaitunUI.lua")()
 else
-    warn("[KaitunLevel] Please set getgenv().KAITUN_UI_URL to your GitHub raw KaitunUI.lua URL.")
+    warn("[KaitunLevel] Failed to load KaitunUI library:", tostring(uiRes))
     return
 end
 
 -- State flags controlled by Manual tab
-getgenv().KaitunState = {
+getgenv().KaitunState = getgenv().KaitunState or {
     AutoRipIndra = true,
-    AutoDoughKing = true, -- Conditional: only when Stage >= 1 and Mirror Fractal == 0
+    AutoDoughKing = true, -- Conditional: ONLY when Stage >= 1 and Mirror Fractal == 0
     AutoMirageLever = true,
     AutoRaceV3 = true,
     SafeZoneChalice = true,
-    SmartHop = true,
+    SmartHop = false,     -- Optional aggressive hop override (Banana AutoHop handles normal hops)
     IdleFarmLevel = true,
 }
 
 -- Create UI Window ("Kaitun Level")
 local ui = KaitunUI.CreateWindow({
     Title = "Kaitun Level",
-    LogoImage = getgenv().KAITUN_LOGO_ID or "", -- Optional: rbxassetid:// of your Blue Dragon image
+    LogoImage = getgenv().KAITUN_LOGO_ID or "",
 })
 
 -- 1) TOP HERO SECTION (~30% center prominence): Core Status
@@ -71,31 +114,48 @@ local iHallow   = ui:AddItemStatus("Hallow Scythe", false)
 local iSpikey   = ui:AddItemStatus("Spikey Trident", false)
 
 -- 3) MANUAL TAB TOGGLES
-ui:AddManualToggle("Auto rip_indra (Ưu tiên #1)", "Đánh rip_indra & nói chuyện Sealed King", true, function(v)
+ui:AddManualToggle("Auto rip_indra (Ưu tiên #1)", "Đánh rip_indra & tự kích hoạt Sealed King", getgenv().KaitunState.AutoRipIndra, function(v)
     getgenv().KaitunState.AutoRipIndra = v
 end)
-ui:AddManualToggle("Auto Dough King (Nếu thiếu Mirror)", "Chỉ chạy khi đã xong rip_indra nhưng thiếu Mirror Fractal", true, function(v)
+ui:AddManualToggle("Auto Dough King (Nếu thiếu Mirror)", "Chỉ kích hoạt khi đã xong rip_indra nhưng thiếu Mirror Fractal", getgenv().KaitunState.AutoDoughKing, function(v)
     getgenv().KaitunState.AutoDoughKing = v
 end)
-ui:AddManualToggle("Auto Mirage & Pull Lever", "Tìm Mirage Island, nhặt Blue Gear & gạt cần", true, function(v)
+ui:AddManualToggle("Auto Mirage & Pull Lever", "Tự bay Mirage lấy Blue Gear & gạt cần Temple", getgenv().KaitunState.AutoMirageLever, function(v)
     getgenv().KaitunState.AutoMirageLever = v
 end)
-ui:AddManualToggle("Auto Race V3", "Tự làm nhiệm vụ Wenlocktoad lên V3", true, function(v)
+ui:AddManualToggle("Auto Race V3", "Tự nhận & trả nhiệm vụ Wenlocktoad lên V3", getgenv().KaitunState.AutoRaceV3, function(v)
     getgenv().KaitunState.AutoRaceV3 = v
 end)
-ui:AddManualToggle("SafeZone Khi Có Chalice", "Tự về Castle SafeZone ngay khi nhặt được Chalice", true, function(v)
+ui:AddManualToggle("SafeZone Khi Có Chalice", "Tự về Castle SafeZone ngay khi nhặt được Chalice", getgenv().KaitunState.SafeZoneChalice, function(v)
     getgenv().KaitunState.SafeZoneChalice = v
 end)
-ui:AddManualToggle("Tích hợp Smart Hop", "Tự nhảy server tìm boss / Mirage theo ưu tiên", true, function(v)
+ui:AddManualToggle("Force Priority Hop (Sea 3)", "Ép nhảy server tìm rip_indra / Mirage ngay lập tức", getgenv().KaitunState.SmartHop, function(v)
     getgenv().KaitunState.SmartHop = v
 end)
-ui:AddManualToggle("Farm Level Khi Nhàn Rỗi", "Chỉ farm level khi không có mục tiêu ưu tiên nào", true, function(v)
+ui:AddManualToggle("Banana Kaitun (Items & Idle Level)", "Chạy Banana kaitunbf cày Items + Farm Level khi nhàn rỗi", getgenv().KaitunState.IdleFarmLevel, function(v)
     getgenv().KaitunState.IdleFarmLevel = v
 end)
 
 -- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
+local TRACKED_ITEMS = {
+    ["Mirror Fractal"] = true,
+    ["Valkyrie Helm"] = true,
+    ["Skull Guitar"] = true,
+    ["Cursed Dual Katana"] = true,
+    ["Kabucha"] = true,
+    ["Hallow Scythe"] = true,
+    ["Spikey Trident"] = true,
+    ["Buddy Sword"] = true,
+}
+
+local cachedOwned = {}
+
 local function getOwnedItems()
     local owned = {}
+    for k, v in pairs(cachedOwned) do
+        owned[k] = v
+    end
+
     local okInv, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
     if okInv and type(inv) == "table" then
         for _, item in ipairs(inv) do
@@ -107,38 +167,129 @@ local function getOwnedItems()
         local pg = lp:FindFirstChild("PlayerGui")
         if pg then
             for _, obj in ipairs(pg:GetDescendants()) do
-                if obj:IsA("Frame") or obj:IsA("ImageButton") or obj:IsA("TextButton") then
-                    if obj.Name == "Mirror Fractal" or obj.Name == "Valkyrie Helm"
-                        or obj.Name == "Skull Guitar" or obj.Name == "Cursed Dual Katana"
-                        or obj.Name == "Kabucha" or obj.Name == "Hallow Scythe"
-                        or obj.Name == "Spikey Trident" then
-                        owned[obj.Name] = owned[obj.Name] or 1
+                if TRACKED_ITEMS[obj.Name] then
+                    local cnt = 1
+                    for _, ch in ipairs(obj:GetDescendants()) do
+                        if ch:IsA("TextLabel") and tonumber(ch.Text) then
+                            cnt = tonumber(ch.Text)
+                            break
+                        end
                     end
+                    owned[obj.Name] = math.max(owned[obj.Name] or 0, cnt)
                 end
             end
         end
     end
-    -- Also check Backpack & Character
+
     for _, container in ipairs({lp:FindFirstChild("Backpack"), lp.Character}) do
         if container then
             for _, tool in ipairs(container:GetChildren()) do
-                owned[tool.Name] = owned[tool.Name] or 1
+                owned[tool.Name] = math.max(owned[tool.Name] or 0, 1)
             end
         end
     end
+
+    cachedOwned = owned
     return owned
 end
 
--- Live Status Updater Loop
+local function isSea2()
+    return game.PlaceId == 4442272183
+end
+
+local function isSea3()
+    return game.PlaceId == 7449423635 or game.PlaceId == 100117331123089
+end
+
+local function findBoss(bossName)
+    local enemies = workspace:FindFirstChild("Enemies")
+    if enemies and enemies:FindFirstChild(bossName) then
+        return enemies:FindFirstChild(bossName)
+    end
+    return ReplicatedStorage:FindFirstChild(bossName)
+end
+
+local function findMirage()
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    if locs and locs:FindFirstChild("Mirage Island") then
+        return locs:FindFirstChild("Mirage Island")
+    end
+    local map = workspace:FindFirstChild("Map")
+    return map and (map:FindFirstChild("MysticIsland") or map:FindFirstChild("Mirage Island"))
+end
+
+local function tweenTo(targetCF, speed)
+    local char = lp.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local dist = (hrp.Position - targetCF.Position).Magnitude
+    if dist < 15 then
+        hrp.CFrame = targetCF
+        return
+    end
+    local tw = TweenService:Create(
+        hrp,
+        TweenInfo.new(dist / (speed or 300), Enum.EasingStyle.Linear),
+        { CFrame = targetCF }
+    )
+    tw:Play()
+    tw.Completed:Wait()
+end
+
+local function hopServer()
+    local ok, body = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100")
+    end)
+    if not ok or type(body) ~= "string" then return end
+    local okDec, decoded = pcall(function() return HttpService:JSONDecode(body) end)
+    if not okDec or type(decoded) ~= "table" then return end
+    local list = {}
+    for _, s in ipairs(decoded.data or {}) do
+        if s.id ~= game.JobId and (s.playing or 0) < (s.maxPlayers or 12) - 1 then
+            table.insert(list, s.id)
+        end
+    end
+    if #list > 0 then
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, list[math.random(1, #list)], lp)
+    end
+end
+
+-- Shared runtime snapshot
+local Runtime = {
+    Level = 1,
+    Race = "Unknown",
+    IsV3 = false,
+    PulledLever = false,
+    V4Stage = 0,
+    MirrorCount = 0,
+    HasValk = false,
+    HasGodhuman = false,
+    ActiveTask = "Starting...",
+}
+
+-- Live Status & Priority Automation Loop
 task.spawn(function()
     while ui.ScreenGui and ui.ScreenGui.Parent do
         pcall(function()
             local data = lp:FindFirstChild("Data")
             local lvl = data and data:FindFirstChild("Level") and tonumber(data.Level.Value) or 0
             local race = data and data:FindFirstChild("Race") and tostring(data.Race.Value) or "Unknown"
+            local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
 
             local okV3, v3Res = pcall(function() return CommF:InvokeServer("Wenlocktoad", "1") end)
             local isV3 = okV3 and v3Res == -2
+
+            -- Auto Race V3 upgrade attempt via remote when eligible in Sea 2
+            if getgenv().KaitunState.AutoRaceV3 and not isV3 and isSea2() and lvl >= 1000 and beli >= 2000000 then
+                pcall(function()
+                    if v3Res == 0 then
+                        CommF:InvokeServer("Wenlocktoad", "2")
+                    elseif v3Res == 1 or v3Res == 2 then
+                        CommF:InvokeServer("Wenlocktoad", "3")
+                    end
+                end)
+            end
 
             local okDoor, door = pcall(function() return CommF:InvokeServer("CheckTempleDoor") end)
             local pulled = okDoor and door == true
@@ -146,12 +297,64 @@ task.spawn(function()
             local okV4, stageRes = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
             local stage = (okV4 and tonumber(stageRes)) or 0
 
+            -- Auto advance Sealed King stages (0 -> 1 -> 2 -> 3) in Sea 3 whenever rip_indra is defeated
+            if getgenv().KaitunState.AutoRipIndra and isSea3() and not pulled then
+                if stage == 0 or stage == 1 then
+                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Begin") end)
+                    local okRe, s2 = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
+                    if okRe and tonumber(s2) then stage = tonumber(s2) end
+                end
+                if stage == 2 then
+                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Teleport") end)
+                    task.wait(0.3)
+                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Continue") end)
+                    local okRe, s3 = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
+                    if okRe and tonumber(s3) then stage = tonumber(s3) end
+                end
+            end
+
             local okGH, ghRes = pcall(function() return CommF:InvokeServer("BuyGodhuman", true) end)
-            local hasGodhuman = (okGH and ghRes == 1)
+            local hasGodhuman = (okGH and (ghRes == 1 or ghRes == true))
 
             local owned = getOwnedItems()
             local mirrorCnt = owned["Mirror Fractal"] or 0
             local hasValk = (owned["Valkyrie Helm"] or 0) > 0
+
+            Runtime.Level = lvl
+            Runtime.Race = race
+            Runtime.IsV3 = isV3
+            Runtime.PulledLever = pulled
+            Runtime.V4Stage = stage
+            Runtime.MirrorCount = mirrorCnt
+            Runtime.HasValk = hasValk
+            Runtime.HasGodhuman = hasGodhuman
+
+            -- Determine current priority task label
+            local taskLabel = "BANANA KAITUN (ITEMS / IDLE LEVEL)"
+            if isSea3() and not pulled then
+                if stage == 0 then
+                    if findBoss("rip_indra True Form") then
+                        taskLabel = "PRIORITY #1: RIP_INDRA SPAWNED!"
+                    else
+                        taskLabel = "WAITING / HUNTING RIP_INDRA (STAGE 0)"
+                    end
+                elseif mirrorCnt == 0 and getgenv().KaitunState.AutoDoughKing then
+                    if findBoss("Dough King") then
+                        taskLabel = "PRIORITY: DOUGH KING (MIRROR FRACTAL)"
+                    else
+                        taskLabel = "NEED MIRROR FRACTAL (DOUGH KING)"
+                    end
+                elseif findMirage() and getgenv().KaitunState.AutoMirageLever then
+                    taskLabel = "PRIORITY: MIRAGE ISLAND & BLUE GEAR!"
+                else
+                    taskLabel = "READY FOR MIRAGE / PULL LEVER"
+                end
+            elseif pulled then
+                taskLabel = "PULL LEVER DONE • BANANA KAITUN ACTIVE"
+            end
+
+            Runtime.ActiveTask = taskLabel
+            ui:SetHeroTitle("CORE STATUS • " .. taskLabel)
 
             cLevel:Set(lvl >= 2550, "Lv. " .. tostring(lvl))
             cRace:Set(isV3, race .. (isV3 and " (V3)" or " (V1/V2)"))
@@ -166,30 +369,79 @@ task.spawn(function()
             iKabucha:Set((owned["Kabucha"] or 0) > 0)
             iHallow:Set((owned["Hallow Scythe"] or 0) > 0)
             iSpikey:Set((owned["Spikey Trident"] or 0) > 0)
+
+            -- Mirage Blue Gear & Temple Lever execution when Mirage spawns and prerequisites are met
+            if isSea3() and not pulled and stage >= 2 and mirrorCnt > 0 and getgenv().KaitunState.AutoMirageLever then
+                local mirage = findMirage()
+                if mirage then
+                    local map = workspace:FindFirstChild("Map")
+                    local mystic = map and map:FindFirstChild("MysticIsland")
+                    if mystic then
+                        -- Look for Blue Gear MeshPart on MysticIsland
+                        for _, part in ipairs(mystic:GetDescendants()) do
+                            if part:IsA("MeshPart") and part.Transparency < 1 and part.Size.Magnitude < 15 then
+                                tweenTo(part.CFrame, 300)
+                                break
+                            end
+                        end
+                        -- Look at Moon & activate Race V3 ability
+                        local cam = workspace.CurrentCamera
+                        if cam and Lighting.GetMoonDirection then
+                            local moonDir = Lighting:GetMoonDirection()
+                            cam.CFrame = CFrame.lookAt(cam.CFrame.Position, cam.CFrame.Position + moonDir * 100)
+                            if CommE then
+                                pcall(function() CommE:FireServer("ActivateAbility") end)
+                            end
+                        end
+                    else
+                        local cf = mirage:IsA("BasePart") and mirage.CFrame or (mirage:IsA("Model") and mirage:GetPivot())
+                        if cf then tweenTo(cf + Vector3.new(0, 250, 0), 300) end
+                    end
+                end
+            end
+
+            -- Optional aggressive Smart Hop in Sea 3
+            if isSea3() and getgenv().KaitunState.SmartHop and not pulled then
+                local hasChalice = (lp.Character and (lp.Character:FindFirstChild("God's Chalice") or lp.Character:FindFirstChild("Sweet Chalice")))
+                    or (lp:FindFirstChild("Backpack") and (lp.Backpack:FindFirstChild("God's Chalice") or lp.Backpack:FindFirstChild("Sweet Chalice")))
+                if not hasChalice then
+                    if stage == 0 and not findBoss("rip_indra True Form") then
+                        hopServer()
+                    elseif stage > 0 and mirrorCnt == 0 and getgenv().KaitunState.AutoDoughKing and not findBoss("Dough King") then
+                        hopServer()
+                    elseif stage > 0 and mirrorCnt > 0 and not findMirage() then
+                        hopServer()
+                    end
+                end
+            end
         end)
-        task.wait(5)
+        task.wait(4)
     end
 end)
 
--- SafeZone Chalice Guard
+-- SafeZone Chalice Guard (Highest Priority)
 task.spawn(function()
     local safeCF = CFrame.new(-5075, 315, -3150)
     while task.wait(0.8) do
-        if getgenv().KaitunState.SafeZoneChalice then
+        if getgenv().KaitunState and getgenv().KaitunState.SafeZoneChalice then
             local char = lp.Character
             local bp = lp:FindFirstChild("Backpack")
-            local hasChalice = (char and char:FindFirstChild("God's Chalice")) or (bp and bp:FindFirstChild("God's Chalice"))
+            local hasChalice = (char and (char:FindFirstChild("God's Chalice") or char:FindFirstChild("Sweet Chalice")))
+                or (bp and (bp:FindFirstChild("God's Chalice") or bp:FindFirstChild("Sweet Chalice")))
             if hasChalice and char and char:FindFirstChild("HumanoidRootPart") then
+                ui:SetHeroTitle("CORE STATUS • CHALICE SAFEZONE ACTIVE!")
                 char.HumanoidRootPart.CFrame = safeCF
             end
         end
     end
 end)
 
--- Banana kaitunbf Config (Idle Level + Items + Kabucha + FpsCap 30)
-if getgenv().ENABLE_BANANA_KAITUN then
+-- Deploy Banana kaitunbf (Enabled by default unless getgenv().ENABLE_BANANA_KAITUN == false)
+if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAUNCHED then
+    getgenv().__BANANA_KAITUN_LAUNCHED = true
     getgenv().__BANANA_SCRIPT_ROUTE = "kaitunbf"
-    Config = {
+
+    local bananaConfig = {
         Team = "Pirates",
         FastTween = true,
         AutoHop = true,
@@ -237,5 +489,16 @@ if getgenv().ENABLE_BANANA_KAITUN then
             ["Legendary Haki"] = true
         }
     }
-    loadstring(game:HttpGet("https://banana-hub.xyz/loader/banana.lua"))()
+
+    Config = bananaConfig
+    getgenv().Config = bananaConfig
+
+    task.spawn(function()
+        local okB, errB = pcall(function()
+            return loadstring(game:HttpGet("https://banana-hub.xyz/loader/banana.lua"))()
+        end)
+        if not okB then
+            warn("[KaitunLevel] Banana kaitunbf error:", tostring(errB))
+        end
+    end)
 end

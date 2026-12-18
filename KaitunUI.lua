@@ -90,7 +90,9 @@ function KaitunUI.CreateWindow(opts)
     local wrenchIcon = opts.WrenchIcon or DEFAULT_WRENCH_ICON
 
     local lp = Players.LocalPlayer
-    local parentGui = pcall(function() return CoreGui.Name end) and CoreGui or lp:WaitForChild("PlayerGui")
+    local parentGui = (gethui and gethui())
+        or (pcall(function() return CoreGui.Name end) and CoreGui)
+        or lp:WaitForChild("PlayerGui")
     local existing = parentGui:FindFirstChild("KaitunLevelUI")
     if existing then existing:Destroy() end
 
@@ -398,6 +400,7 @@ function KaitunUI.CreateWindow(opts)
     local self = setmetatable({
         ScreenGui = sg,
         Window = win,
+        HeroHeader = heroHeader,
         HeroContainer = heroContainer,
         ItemsContainer = itemsContainer,
         ManualPage = manualPage,
@@ -407,6 +410,12 @@ function KaitunUI.CreateWindow(opts)
     }, KaitunUI)
 
     return self
+end
+
+function KaitunUI:SetHeroTitle(text)
+    if self.HeroHeader then
+        self.HeroHeader.Text = tostring(text)
+    end
 end
 
 -- Add a core status card in the top-center Hero section (e.g. Level, Race, Pull Lever, rip_indra)
