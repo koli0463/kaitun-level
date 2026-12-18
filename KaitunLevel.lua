@@ -300,15 +300,27 @@ task.spawn(function()
             local okV3, v3Res = pcall(function() return CommF:InvokeServer("Wenlocktoad", "1") end)
             local isV3 = okV3 and v3Res == -2
 
-            -- Auto Race V3 upgrade attempt via remote when eligible in Sea 2
-            if getgenv().KaitunState.AutoRaceV3 and not isV3 and isSea2() and lvl >= 1000 and beli >= 2000000 then
-                pcall(function()
-                    if v3Res == 0 then
-                        CommF:InvokeServer("Wenlocktoad", "2")
-                    elseif v3Res == 1 or v3Res == 2 then
-                        CommF:InvokeServer("Wenlocktoad", "3")
+            -- Auto Race V2 & V3 (Travel Sea 2 if needed, then return Sea 3 when V3 done)
+            if getgenv().KaitunState.AutoRaceV3 and not isV3 and lvl >= 1000 and beli >= 2500000 then
+                if isSea3() then
+                    pcall(function() CommF:InvokeServer("TravelDressrosa") end)
+                elseif isSea2() then
+                    local okAlc, alcRes = pcall(function() return CommF:InvokeServer("Alchemist", "1") end)
+                    if okAlc and alcRes ~= -2 then
+                        pcall(function() CommF:InvokeServer("Alchemist", "2") end)
+                        pcall(function() CommF:InvokeServer("Alchemist", "3") end)
+                    else
+                        pcall(function()
+                            if v3Res == 0 then
+                                CommF:InvokeServer("Wenlocktoad", "2")
+                            elseif v3Res == 1 or v3Res == 2 then
+                                CommF:InvokeServer("Wenlocktoad", "3")
+                            end
+                        end)
                     end
-                end)
+                end
+            elseif isV3 and isSea2() and lvl >= 1500 and not pulled then
+                pcall(function() CommF:InvokeServer("TravelZou") end)
             end
 
             local okDoor, door = pcall(function() return CommF:InvokeServer("CheckTempleDoor") end)
