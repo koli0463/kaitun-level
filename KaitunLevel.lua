@@ -595,6 +595,7 @@ task.spawn(function()
     }
 
     local markers = {}
+    local mirageFirstSeen = nil
     local function setMarker(id, title, pos, col)
         local m = markers[id]
         if not m then
@@ -635,9 +636,17 @@ task.spawn(function()
         end
         local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
         if not hrp then return end
-        for _, m in pairs(markers) do
+        for k, m in pairs(markers) do
             local d = math.floor((hrp.Position - m.part.Position).Magnitude)
-            m.lbl.Text = string.format("%s\n[%d studs]", m.title, d)
+            if k == "Mirage Island" then
+                local eta = math.ceil(d / 350)
+                local etaStr = eta >= 60 and string.format("%dm%02ds", math.floor(eta / 60), eta % 60) or (eta .. "s")
+                local rem = mirageFirstSeen and math.max(0, 900 - math.floor(os.clock() - mirageFirstSeen)) or 900
+                local remStr = string.format("%02d:%02d", math.floor(rem / 60), rem % 60)
+                m.lbl.Text = string.format("%s\n[%d studs | ETA @350: %s | ~%s]", m.title, d, etaStr, remStr)
+            else
+                m.lbl.Text = string.format("%s\n[%d studs]", m.title, d)
+            end
         end
     end)
 
@@ -653,9 +662,13 @@ task.spawn(function()
                 for _, ev in ipairs(EVENT_ISLANDS) do
                     local obj = (locs and locs:FindFirstChild(ev.key)) or (map and map:FindFirstChild(ev.alt))
                     if obj then
+                        if ev.key == "Mirage Island" and not mirageFirstSeen then
+                            mirageFirstSeen = os.clock()
+                        end
                         local cf = obj:IsA("BasePart") and obj.CFrame or (obj:IsA("Model") and obj:GetPivot())
                         if cf then setMarker(ev.key, ev.key, cf.Position, ev.col) end
                     elseif markers[ev.key] then
+                        if ev.key == "Mirage Island" then mirageFirstSeen = nil end
                         markers[ev.key].part:Destroy()
                         markers[ev.key] = nil
                     end
