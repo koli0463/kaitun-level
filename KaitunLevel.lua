@@ -185,6 +185,15 @@ local function getOwnedItems()
         owned[k] = v
     end
 
+    local okWep, weps = pcall(function() return CommF:InvokeServer("getInventoryWeapons") end)
+    if okWep and type(weps) == "table" then
+        for _, item in ipairs(weps) do
+            if type(item) == "table" and item.Name then
+                owned[item.Name] = tonumber(item.Count) or 1
+            end
+        end
+    end
+
     local okInv, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
     if okInv and type(inv) == "table" then
         for _, item in ipairs(inv) do
