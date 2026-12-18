@@ -643,7 +643,10 @@ task.spawn(function()
                 local etaStr = eta >= 60 and string.format("%dm%02ds", math.floor(eta / 60), eta % 60) or (eta .. "s")
                 local rem = mirageFirstSeen and math.max(0, 900 - math.floor(os.clock() - mirageFirstSeen)) or 900
                 local remStr = string.format("%02d:%02d", math.floor(rem / 60), rem % 60)
-                m.lbl.Text = string.format("%s\n[%d studs | ETA @350: %s | ~%s]", m.title, d, etaStr, remStr)
+                local ct = Lighting.ClockTime
+                local isNight = (ct >= 18 or ct < 5)
+                local timeStr = isNight and "NIGHT (OK)" or "DAY (Chờ tối)"
+                m.lbl.Text = string.format("%s\n[%d studs | ETA @350: %s | ~%s | %s]", m.title, d, etaStr, remStr, timeStr)
             else
                 m.lbl.Text = string.format("%s\n[%d studs]", m.title, d)
             end
