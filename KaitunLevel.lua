@@ -227,6 +227,22 @@ local function getOwnedItems()
         end
     end
 
+    if (owned["Mirror Fractal"] or 0) == 0 and getgc then
+        pcall(function()
+            for _, t in ipairs(getgc(true)) do
+                if type(t) == "table" then
+                    local mv = rawget(t, "Mirror Fractal")
+                    if type(mv) == "number" and mv > 0 then
+                        owned["Mirror Fractal"] = mv
+                        break
+                    elseif mv == true then
+                        owned["Mirror Fractal"] = 1
+                    end
+                end
+            end
+        end)
+    end
+
     cachedOwned = owned
     return owned
 end
