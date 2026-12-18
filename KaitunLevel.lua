@@ -508,6 +508,7 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
     getgenv().__BANANA_SCRIPT_ROUTE = "kaitunbf"
 
     local bananaConfig = {
+        ScriptName = "kaitunLevel",
         Team = "Pirates",
         FastTween = true,
         AutoHop = true,
