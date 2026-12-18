@@ -154,6 +154,12 @@ end)
 ui:AddManualToggle("Discord Webhook (5 phút/lần)", "Gửi báo cáo trạng thái Kaitun về Discord Webhook", getgenv().KaitunState.WebhookEnabled, function(v)
     getgenv().KaitunState.WebhookEnabled = v
 end)
+ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
+    local clean = string.gsub(tostring(jobId or ""), "%s+", "")
+    if clean ~= "" then
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, clean, lp)
+    end
+end)
 
 -- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
 local TRACKED_ITEMS = {

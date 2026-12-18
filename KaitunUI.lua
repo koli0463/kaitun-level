@@ -578,4 +578,65 @@ function KaitunUI:AddManualToggle(label, desc, defaultVal, callback)
     }
 end
 
+-- Add an input box + action button in the "Manual" tab (e.g. Join JobId)
+function KaitunUI:AddInputAction(label, placeholder, btnText, callback)
+    self._manualOrder = self._manualOrder + 1
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 48)
+    row.BackgroundColor3 = COLORS.Card
+    row.BackgroundTransparency = 0.22
+    row.BorderSizePixel = 0
+    row.LayoutOrder = self._manualOrder
+    row.Parent = self.ManualPage
+    makeCorner(row, 10)
+    makeStroke(row, COLORS.BorderDim, 1, 0.6)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0, 120, 1, 0)
+    lbl.Position = UDim2.fromOffset(14, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 12
+    lbl.TextColor3 = COLORS.TextMain
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Text = label
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -226, 0, 30)
+    box.Position = UDim2.new(0, 136, 0.5, -15)
+    box.BackgroundColor3 = COLORS.Topbar
+    box.BackgroundTransparency = 0.15
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 11
+    box.TextColor3 = COLORS.TextMain
+    box.PlaceholderColor3 = COLORS.TextSub
+    box.PlaceholderText = placeholder or "Paste here..."
+    box.Text = ""
+    box.ClearTextOnFocus = false
+    box.Parent = row
+    makeCorner(box, 7)
+    makeStroke(box, COLORS.BorderDim, 1, 0.5)
+
+    local actBtn = Instance.new("TextButton")
+    actBtn.Size = UDim2.fromOffset(72, 30)
+    actBtn.Position = UDim2.new(1, -82, 0.5, -15)
+    actBtn.BackgroundColor3 = COLORS.Accent
+    actBtn.BackgroundTransparency = 0.25
+    actBtn.Font = Enum.Font.GothamBold
+    actBtn.TextSize = 12
+    actBtn.TextColor3 = COLORS.TextMain
+    actBtn.Text = btnText or "Run"
+    actBtn.Parent = row
+    makeCorner(actBtn, 7)
+
+    actBtn.MouseButton1Click:Connect(function()
+        if callback then
+            task.spawn(callback, box.Text)
+        end
+    end)
+
+    return box
+end
+
 return KaitunUI
