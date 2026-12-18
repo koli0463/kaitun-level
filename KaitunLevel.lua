@@ -267,6 +267,7 @@ local function tweenTo(targetCF, speed)
 end
 
 local function hopServer()
+    local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
     local ok, body = pcall(function()
         return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100")
     end)
@@ -280,7 +281,11 @@ local function hopServer()
         end
     end
     if #list > 0 then
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, list[math.random(1, #list)], lp)
+        local targetId = list[math.random(1, #list)]
+        if sb and sb:IsA("RemoteFunction") then
+            pcall(function() sb:InvokeServer("teleport", targetId) end)
+        end
+        pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, targetId, lp) end)
     end
 end
 
@@ -296,6 +301,7 @@ local Runtime = {
     HasGodhuman = false,
     ActiveTask = "Starting...",
     BananaMission = "",
+    MirageSeenAt = nil,
 }
 
 -- Live Status & Priority Automation Loop
@@ -450,19 +456,33 @@ task.spawn(function()
                 end
             end
 
-            -- Optional aggressive Smart Hop in Sea 3
-            if isSea3() and getgenv().KaitunState.SmartHop and not pulled then
-                local hasChalice = (lp.Character and (lp.Character:FindFirstChild("God's Chalice") or lp.Character:FindFirstChild("Sweet Chalice")))
-                    or (lp:FindFirstChild("Backpack") and (lp.Backpack:FindFirstChild("God's Chalice") or lp.Backpack:FindFirstChild("Sweet Chalice")))
-                if not hasChalice then
-                    if stage == 0 and not findBoss("rip_indra True Form") then
-                        hopServer()
-                    elseif stage > 0 and mirrorCnt == 0 and getgenv().KaitunState.AutoDoughKing and not findBoss("Dough King") then
-                        hopServer()
-                    elseif stage > 0 and mirrorCnt > 0 and not findMirage() then
-                        hopServer()
+            -- Smart Mirage-Only Day/Night Hop in Sea 3
+            -- ONLY hops when Mirage IS present and cannot reach Night/Blue Gear in time.
+            -- When NO Mirage is present, stay put so Banana's own finder handles hopping cleanly.
+            local mirageNow = isSea3() and findMirage() or nil
+            if mirageNow then
+                if not Runtime.MirageSeenAt then Runtime.MirageSeenAt = os.clock() end
+                if getgenv().KaitunState.SmartHop and not pulled then
+                    local hasChalice = (lp.Character and (lp.Character:FindFirstChild("God's Chalice") or lp.Character:FindFirstChild("Sweet Chalice")))
+                        or (lp:FindFirstChild("Backpack") and (lp.Backpack:FindFirstChild("God's Chalice") or lp.Backpack:FindFirstChild("Sweet Chalice")))
+                    local cf = mirageNow:IsA("BasePart") and mirageNow.CFrame or (mirageNow:IsA("Model") and mirageNow:GetPivot())
+                    local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+                    if not hasChalice and cf and hrp then
+                        local dist = (hrp.Position - cf.Position).Magnitude
+                        local eta = dist / 350
+                        local mirageRem = math.max(0, 900 - (os.clock() - Runtime.MirageSeenAt))
+                        local ct = Lighting.ClockTime
+                        local isDay = (ct >= 5 and ct < 18)
+                        local timeToNight = isDay and ((18 - ct) * 60) or 0
+                        local needed = math.max(eta, timeToNight) + 30
+                        if isDay and needed > mirageRem then
+                            warn(string.format("[KaitunLevel] Mirage in DAY & won't make Night in time (ETA: %.0fs, ToNight: %.0fs, Rem: %.0fs). Hopping...", eta, timeToNight, mirageRem))
+                            hopServer()
+                        end
                     end
                 end
+            else
+                Runtime.MirageSeenAt = nil
             end
         end)
         task.wait(4)
