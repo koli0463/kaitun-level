@@ -90,6 +90,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     SmartHop = false,     -- Optional aggressive hop override (Banana AutoHop handles normal hops)
     IdleFarmLevel = true,
     AutoBuyFruits = true,
+    AutoExecute = true,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -143,6 +144,10 @@ ui:AddManualToggle("Banana Kaitun (Items & Idle Level)", "Chạy Banana kaitunbf
 end)
 ui:AddManualToggle("Auto Buy Fruit (Shop & Mirage)", "Tự mua Lightning/Rumble, Kitsune, Dragon, Control, Venom", getgenv().KaitunState.AutoBuyFruits, function(v)
     getgenv().KaitunState.AutoBuyFruits = v
+end)
+ui:AddManualToggle("Auto Execute (Khi Hop / Đổi Sea)", "Tự chạy lại Kaitun Level sau khi teleport", getgenv().KaitunState.AutoExecute, function(v)
+    getgenv().KaitunState.AutoExecute = v
+    getgenv().AUTO_REEXEC_KAITUN = v
 end)
 
 -- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
