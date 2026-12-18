@@ -93,6 +93,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     AutoExecute = true,
     WebhookEnabled = true,
     WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
+    Tracker = false,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -153,6 +154,9 @@ ui:AddManualToggle("Auto Execute (Khi Hop / Đổi Sea)", "Tự chạy lại Kai
 end)
 ui:AddManualToggle("Discord Webhook (5 phút/lần)", "Gửi báo cáo trạng thái Kaitun về Discord Webhook", getgenv().KaitunState.WebhookEnabled, function(v)
     getgenv().KaitunState.WebhookEnabled = v
+end)
+ui:AddManualToggle("Tracker", "ESP khoảng cách Mirage, đảo Event Sea 3 & Location Sea 2/3", getgenv().KaitunState.Tracker, function(v)
+    getgenv().KaitunState.Tracker = v
 end)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
     local clean = string.gsub(tostring(jobId or ""), "%s+", "")
@@ -561,6 +565,102 @@ task.spawn(function()
                     Body = payload
                 })
             end)
+        end
+    end
+end)
+
+-- Tracker ESP (Mirage, Sea 3 Event Islands, Sea 2 & Sea 3 Key Locations)
+task.spawn(function()
+    local RunService = game:GetService("RunService")
+    local folder = Instance.new("Folder")
+    folder.Name = "_KaitunTrackerESP"
+    folder.Parent = workspace
+
+    local SEA2_LOCS = {
+        { name = "Secret Lab (Cyborg)", pos = Vector3.new(-5560, 237, -5950), col = Color3.fromRGB(0, 225, 255) },
+        { name = "Cafe",                pos = Vector3.new(-380, 73, 297),     col = Color3.fromRGB(255, 210, 90) },
+        { name = "Alchemist (V2)",      pos = Vector3.new(-2448, 73, -3210),  col = Color3.fromRGB(100, 240, 140) },
+        { name = "Dark Arena",          pos = Vector3.new(3780, 13, -3498),   col = Color3.fromRGB(240, 100, 120) },
+    }
+    local SEA3_LOCS = {
+        { name = "Temple of Time",    pos = Vector3.new(28286, 14896, 102), col = Color3.fromRGB(255, 215, 100) },
+        { name = "Castle on the Sea", pos = Vector3.new(-5075, 315, -3150), col = Color3.fromRGB(90, 195, 255) },
+        { name = "Tiki Outpost",      pos = Vector3.new(-16200, 10, 440),   col = Color3.fromRGB(130, 240, 160) },
+    }
+    local EVENT_ISLANDS = {
+        { key = "Mirage Island",      alt = "MysticIsland",      col = Color3.fromRGB(0, 255, 220) },
+        { key = "Kitsune Island",     alt = "KitsuneIsland",     col = Color3.fromRGB(170, 130, 255) },
+        { key = "Prehistoric Island", alt = "PrehistoricIsland", col = Color3.fromRGB(255, 140, 70) },
+        { key = "Frozen Dimension",   alt = "FrozenDimension",   col = Color3.fromRGB(140, 220, 255) },
+    }
+
+    local markers = {}
+    local function setMarker(id, title, pos, col)
+        local m = markers[id]
+        if not m then
+            local p = Instance.new("Part")
+            p.Name = id
+            p.Anchored = true
+            p.CanCollide = false
+            p.Transparency = 1
+            p.Size = Vector3.new(1, 1, 1)
+            p.Parent = folder
+            local bb = Instance.new("BillboardGui", p)
+            bb.Size = UDim2.fromOffset(210, 46)
+            bb.AlwaysOnTop = true
+            local lbl = Instance.new("TextLabel", bb)
+            lbl.Size = UDim2.fromScale(1, 1)
+            lbl.BackgroundTransparency = 1
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextSize = 13
+            lbl.TextStrokeTransparency = 0.2
+            m = { part = p, lbl = lbl, title = title }
+            markers[id] = m
+        end
+        m.part.Position = pos
+        m.lbl.TextColor3 = col
+    end
+
+    local function clearMarkers()
+        for k, m in pairs(markers) do
+            if m.part then m.part:Destroy() end
+            markers[k] = nil
+        end
+    end
+
+    RunService.RenderStepped:Connect(function()
+        if not (getgenv().KaitunState and getgenv().KaitunState.Tracker) then
+            if next(markers) ~= nil then clearMarkers() end
+            return
+        end
+        local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        for _, m in pairs(markers) do
+            local d = math.floor((hrp.Position - m.part.Position).Magnitude)
+            m.lbl.Text = string.format("%s\n[%d studs]", m.title, d)
+        end
+    end)
+
+    while task.wait(2) do
+        if getgenv().KaitunState and getgenv().KaitunState.Tracker then
+            if isSea2() then
+                for _, loc in ipairs(SEA2_LOCS) do setMarker(loc.name, loc.name, loc.pos, loc.col) end
+            elseif isSea3() then
+                for _, loc in ipairs(SEA3_LOCS) do setMarker(loc.name, loc.name, loc.pos, loc.col) end
+                local wo = workspace:FindFirstChild("_WorldOrigin")
+                local locs = wo and wo:FindFirstChild("Locations")
+                local map = workspace:FindFirstChild("Map")
+                for _, ev in ipairs(EVENT_ISLANDS) do
+                    local obj = (locs and locs:FindFirstChild(ev.key)) or (map and map:FindFirstChild(ev.alt))
+                    if obj then
+                        local cf = obj:IsA("BasePart") and obj.CFrame or (obj:IsA("Model") and obj:GetPivot())
+                        if cf then setMarker(ev.key, ev.key, cf.Position, ev.col) end
+                    elseif markers[ev.key] then
+                        markers[ev.key].part:Destroy()
+                        markers[ev.key] = nil
+                    end
+                end
+            end
         end
     end
 end)
