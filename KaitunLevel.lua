@@ -204,11 +204,52 @@ ui:AddManualToggle("Disable Rendering (Black Screen)", "Tắt render 3D + màn h
 end)
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
-ui:AddManualToggle("Aura Farm (Radius 300)", "Bật Kill Mob + Distance Farm Aura = 300 của Banana (không ảnh hưởng Boss)", getgenv().KaitunState.AuraFarm, function(v)
+ui:AddManualToggle("Aura Farm (Radius 300)", "Tự gom quái thường trong bán kính 300 studs để Kaitun đánh kèm", getgenv().KaitunState.AuraFarm, function(v)
     getgenv().KaitunState.AuraFarm = v
     if type(getgenv().Config) == "table" then
         getgenv().Config["Kill Mob"] = v
         getgenv().Config["Distance Farm Aura"] = 300
+    end
+end)
+
+-- Real Mob Aura (Bring nearby non-boss mobs within 300 studs to current combat spot)
+task.spawn(function()
+    while ui.ScreenGui and ui.ScreenGui.Parent do
+        if getgenv().KaitunState and getgenv().KaitunState.AuraFarm then
+            pcall(function()
+                local char = lp.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local enemies = workspace:FindFirstChild("Enemies")
+                if not hrp or not enemies then return end
+
+                local anchorCF = nil
+                local bestDist = 300
+                for _, m in ipairs(enemies:GetChildren()) do
+                    local mHrp = m:FindFirstChild("HumanoidRootPart")
+                    local mHum = m:FindFirstChildOfClass("Humanoid")
+                    if mHrp and mHum and mHum.Health > 0 then
+                        local d = (mHrp.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            anchorCF = mHrp.CFrame
+                        end
+                    end
+                end
+                if not anchorCF then return end
+
+                for _, m in ipairs(enemies:GetChildren()) do
+                    local mHrp = m:FindFirstChild("HumanoidRootPart")
+                    local mHum = m:FindFirstChildOfClass("Humanoid")
+                    if mHrp and mHum and mHum.Health > 0 and mHum.MaxHealth < 250000 then
+                        if (mHrp.Position - hrp.Position).Magnitude <= 300 then
+                            mHrp.CFrame = anchorCF
+                            mHrp.CanCollide = false
+                        end
+                    end
+                end
+            end)
+        end
+        task.wait(0.25)
     end
 end)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
