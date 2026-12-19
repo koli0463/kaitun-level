@@ -32,16 +32,11 @@ if setfpscap then
     pcall(setfpscap, 30)
 end
 
--- Auto-resolve Banana Key from getgenv().Key or workspace verified_key.txt
-if (type(getgenv().Key) ~= "string" or getgenv().Key == "") and isfile and isfile("verified_key.txt") then
-    pcall(function()
-        local savedKey = string.gsub(readfile("verified_key.txt"), "%s+", "")
-        if #savedKey > 0 then
-            getgenv().Key = savedKey
-        end
-    end)
+-- Valid 24-char Banana Hub Key (never read unrelated verified_key.txt from other hubs)
+local DEFAULT_BANANA_KEY = "64f00fbe7611e284be4acb47"
+if type(getgenv().Key) ~= "string" or not string.match(getgenv().Key, "^%x+$") or #getgenv().Key ~= 24 then
+    getgenv().Key = DEFAULT_BANANA_KEY
 end
-getgenv().Key = (type(getgenv().Key) == "string" and getgenv().Key ~= "") and getgenv().Key or "64f00fbe7611e284be4acb47"
 
 -- Auto-select Team if not spawned yet (helps fresh Level 1 accounts start immediately)
 if lp.Team == nil then
@@ -159,8 +154,14 @@ end)
 ui:AddManualToggle("Tracker", "ESP khoảng cách Mirage, đảo Event Sea 3 & Location Sea 2/3", getgenv().KaitunState.Tracker, function(v)
     getgenv().KaitunState.Tracker = v
 end)
-ui:AddManualToggle("Auto Godhuman", "Tự động kiểm tra & mua Godhuman khi đủ điều kiện", getgenv().KaitunState.AutoGodhuman, function(v)
+ui:AddManualToggle("Auto Godhuman", "Tự cày Mastery Melee & tự mua Godhuman ngay khi đủ điều kiện", getgenv().KaitunState.AutoGodhuman, function(v)
     getgenv().KaitunState.AutoGodhuman = v
+    if type(getgenv().Config) == "table" then
+        getgenv().Config.AutoGodhuman = v
+        if type(getgenv().Config.GetItems) == "table" and type(getgenv().Config.GetItems.Melee) == "table" then
+            getgenv().Config.GetItems.Melee["Godhuman"] = v
+        end
+    end
 end)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
     local clean = string.gsub(tostring(jobId or ""), "%s+", "")
@@ -252,7 +253,7 @@ local function getOwnedItems()
 end
 
 local function isSea2()
-    return game.PlaceId == 4442272183
+    return game.PlaceId == 4442272183 or game.PlaceId == 79091703265657
 end
 
 local function isSea3()
@@ -286,13 +287,19 @@ local function tweenTo(targetCF, speed)
         hrp.CFrame = targetCF
         return
     end
+    local bv = Instance.new("BodyVelocity")
+    bv.Name = "_KaitunBV"
+    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bv.Velocity = Vector3.zero
+    bv.Parent = hrp
     local tw = TweenService:Create(
         hrp,
-        TweenInfo.new(dist / (speed or 300), Enum.EasingStyle.Linear),
+        TweenInfo.new(dist / (speed or 320), Enum.EasingStyle.Linear),
         { CFrame = targetCF }
     )
     tw:Play()
     tw.Completed:Wait()
+    if bv and bv.Parent then bv:Destroy() end
 end
 
 local function hopServer()
@@ -342,56 +349,69 @@ task.spawn(function()
             local race = data and data:FindFirstChild("Race") and tostring(data.Race.Value) or "Unknown"
             local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
 
-            local okV3, v3Res = pcall(function() return CommF:InvokeServer("Wenlocktoad", "1") end)
-            local isV3 = okV3 and v3Res == -2
-
-            -- Auto Race V2 & V3 (Travel Sea 2 if needed, then return Sea 3 when V3 done)
-            if getgenv().KaitunState.AutoRaceV3 and not isV3 and lvl >= 1000 and beli >= 2500000 then
-                if isSea3() then
-                    pcall(function() CommF:InvokeServer("TravelDressrosa") end)
-                elseif isSea2() then
-                    local okAlc, alcRes = pcall(function() return CommF:InvokeServer("Alchemist", "1") end)
-                    if okAlc and alcRes ~= -2 then
-                        pcall(function() CommF:InvokeServer("Alchemist", "2") end)
-                        pcall(function() CommF:InvokeServer("Alchemist", "3") end)
-                    else
-                        pcall(function()
-                            if v3Res == 0 then
-                                CommF:InvokeServer("Wenlocktoad", "2")
-                            elseif v3Res == 1 or v3Res == 2 then
-                                CommF:InvokeServer("Wenlocktoad", "3")
-                            end
-                        end)
-                    end
-                end
-            elseif isV3 and isSea2() and lvl >= 1500 and not pulled then
-                pcall(function() CommF:InvokeServer("TravelZou") end)
-            end
+            local frags = data and data:FindFirstChild("Fragments") and tonumber(data.Fragments.Value) or 0
 
             local okDoor, door = pcall(function() return CommF:InvokeServer("CheckTempleDoor") end)
             local pulled = okDoor and door == true
 
+            local okV3, v3Res = pcall(function() return CommF:InvokeServer("Wenlocktoad", "1") end)
+            local isV3 = okV3 and v3Res == -2
+
+            -- Auto Race V2 & V3 remote progression in Sea 2 (without hijacking Banana's Sea travel)
+            if getgenv().KaitunState.AutoRaceV3 and not isV3 and isSea2() and lvl >= 850 and beli >= 500000 then
+                local okAlc, alcRes = pcall(function() return CommF:InvokeServer("Alchemist", "1") end)
+                if okAlc and alcRes ~= -2 then
+                    pcall(function() CommF:InvokeServer("Alchemist", "2") end)
+                    pcall(function() CommF:InvokeServer("Alchemist", "3") end)
+                elseif beli >= 2000000 then
+                    pcall(function()
+                        if v3Res == 0 then
+                            CommF:InvokeServer("Wenlocktoad", "2")
+                        elseif v3Res == 1 or v3Res == 2 then
+                            CommF:InvokeServer("Wenlocktoad", "3")
+                        end
+                    end)
+                end
+            end
+
             local okV4, stageRes = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
             local stage = (okV4 and tonumber(stageRes)) or 0
 
-            -- Auto advance Sealed King stages (0 -> 1 -> 2 -> 3) in Sea 3 whenever rip_indra is defeated
+            -- Auto advance Sealed King stage (0/1 -> 2) in Sea 3 whenever rip_indra is defeated
             if getgenv().KaitunState.AutoRipIndra and isSea3() and not pulled then
                 if stage == 0 or stage == 1 then
                     pcall(function() CommF:InvokeServer("RaceV4Progress", "Begin") end)
                     local okRe, s2 = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
                     if okRe and tonumber(s2) then stage = tonumber(s2) end
                 end
-                if stage == 2 then
-                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Teleport") end)
-                    task.wait(0.3)
-                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Continue") end)
-                    local okRe, s3 = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
-                    if okRe and tonumber(s3) then stage = tonumber(s3) end
+            end
+
+            -- Detect current Melee & Mastery + Auto Buy Godhuman when eligible
+            local curMelee, curMas = nil, 0
+            for _, c in ipairs({lp:FindFirstChild("Backpack"), lp.Character}) do
+                if c then
+                    for _, t in ipairs(c:GetChildren()) do
+                        if t:IsA("Tool") and t.ToolTip == "Melee" then
+                            curMelee = t.Name
+                            curMas = t:FindFirstChild("Level") and tonumber(t.Level.Value) or 0
+                            break
+                        end
+                    end
                 end
+                if curMelee then break end
             end
 
             local okGH, ghRes = pcall(function() return CommF:InvokeServer("BuyGodhuman", true) end)
-            local hasGodhuman = (okGH and (ghRes == 1 or ghRes == true))
+            local hasGodhuman = (okGH and (ghRes == 1 or ghRes == true)) or curMelee == "Godhuman"
+
+            if getgenv().KaitunState.AutoGodhuman and not hasGodhuman and lvl >= 1500 and beli >= 5000000 and frags >= 5000 then
+                if ghRes ~= 2 and ghRes ~= 3 then
+                    local okBuyGH, buyRes = pcall(function() return CommF:InvokeServer("BuyGodhuman") end)
+                    if okBuyGH and (buyRes == 1 or buyRes == true) then
+                        hasGodhuman = true
+                    end
+                end
+            end
 
             local owned = getOwnedItems()
             local mirrorCnt = owned["Mirror Fractal"] or 0
@@ -401,7 +421,7 @@ task.spawn(function()
             local mins = math.floor(elapsed / 60)
             local secs = elapsed % 60
             iBeli:Set(true, "Beli: $" .. tostring(beli))
-            iFrags:Set(true, "Frags: " .. tostring(data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0))
+            iFrags:Set(true, "Frags: " .. tostring(frags))
             iSession:Set(true, string.format("Session: %02d:%02d", mins, secs))
 
             Runtime.Level = lvl
@@ -448,7 +468,10 @@ task.spawn(function()
             cMirror:Set(mirrorCnt > 0, mirrorCnt > 0 and ("Có x" .. mirrorCnt) or "Thiếu")
             cValk:Set(hasValk, hasValk and "Đã có" or "Thiếu")
 
-            iGodhuman:Set(hasGodhuman or (owned["Godhuman"] or 0) > 0)
+            local ghOwned = hasGodhuman or (owned["Godhuman"] or 0) > 0
+            local ghText = ghOwned and "Godhuman"
+                or (curMelee and string.format("GH (%s %d)", curMelee, curMas) or "Godhuman")
+            iGodhuman:Set(ghOwned, ghText)
             iSkull:Set((owned["Skull Guitar"] or 0) > 0)
             iCDK:Set((owned["Cursed Dual Katana"] or 0) > 0)
             iKabucha:Set((owned["Kabucha"] or 0) > 0)
@@ -753,10 +776,19 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         BlockAcc = false,
         BlackScreen = false,
         FarmBoneForx2EXP = false,
+        AutoGodhuman = (getgenv().KaitunState.AutoGodhuman ~= false),
         WebhookEnabled = true,
         WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
         WebhookIntervalMinutes = 5,
         GetItems = {
+            Melee = {
+                ["Superhuman"] = true,
+                ["Death Step"] = true,
+                ["Sharkman Karate"] = true,
+                ["Electric Claw"] = true,
+                ["Dragon Talon"] = true,
+                ["Godhuman"] = (getgenv().KaitunState.AutoGodhuman ~= false)
+            },
             Sword = {
                 ["Saber"] = true,
                 ["Gravity Blade"] = true,
@@ -832,14 +864,32 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
 
         while bananaGui and bananaGui.Parent do
             pcall(function()
+                if bananaGui.Enabled then bananaGui.Enabled = false end
                 local foundMission = ""
                 for _, desc in ipairs(bananaGui:GetDescendants()) do
                     if desc:IsA("TextLabel") then
-                        local t = desc.Text or ""
-                        if string.find(t, "Farming") or string.find(t, "Quest:") or string.find(t, "Waiting")
-                            or string.find(t, "Sea ") or string.find(t, "Idle") or string.find(t, "Race") then
-                            if #t > #foundMission and #t < 90 then
-                                foundMission = t
+                        local clean = string.gsub(desc.Text or "", "<[^>]+>", "")
+                        if clean == "Active mission" and desc.Parent then
+                            for _, sib in ipairs(desc.Parent:GetChildren()) do
+                                if sib:IsA("TextLabel") and sib ~= desc then
+                                    local st = string.gsub(sib.Text or "", "<[^>]+>", "")
+                                    if #st > 3 and not string.find(st, "^Quest:") and #st > #foundMission then
+                                        foundMission = st
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if foundMission == "" then
+                    for _, desc in ipairs(bananaGui:GetDescendants()) do
+                        if desc:IsA("TextLabel") then
+                            local t = string.gsub(desc.Text or "", "<[^>]+>", "")
+                            if string.find(t, "Farming") or string.find(t, "Getting") or string.find(t, "Mastery")
+                                or string.find(t, "Waiting") or string.find(t, "Idle") or string.find(t, "Buying") then
+                                if #t > #foundMission and #t < 95 then
+                                    foundMission = t
+                                end
                             end
                         end
                     end
