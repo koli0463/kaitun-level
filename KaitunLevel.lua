@@ -91,7 +91,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     Tracker = false,
     AutoGodhuman = true,
     DisableRendering = false,
-    AutoAura = true,
+    AuraFarm = false,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -204,22 +204,12 @@ ui:AddManualToggle("Disable Rendering (Black Screen)", "Tắt render 3D + màn h
 end)
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
-ui:AddManualToggle("Auto Aura (Buso Haki)", "Tự động bật Aura/Buso Haki khi farm Godhuman & Mastery", getgenv().KaitunState.AutoAura, function(v)
-    getgenv().KaitunState.AutoAura = v
-end)
-
--- Auto-enable Buso/Aura Haki whenever missing on character
-task.spawn(function()
-    while ui.ScreenGui and ui.ScreenGui.Parent do
-        if getgenv().KaitunState and getgenv().KaitunState.AutoAura then
-            pcall(function()
-                local char = lp.Character
-                if char and not char:FindFirstChild("HasBuso") then
-                    CommF:InvokeServer("Buso")
-                end
-            end)
-        end
-        task.wait(2.5)
+ui:AddManualToggle("Aura Farm (Radius 300)", "Bật Auto Attack All Mob and Boss + Distance Farm Aura = 300 của Banana", getgenv().KaitunState.AuraFarm, function(v)
+    getgenv().KaitunState.AuraFarm = v
+    if type(getgenv().Config) == "table" then
+        getgenv().Config["Auto Attack All Mob and Boss"] = v
+        getgenv().Config["Kill Mob"] = v
+        getgenv().Config["Distance Farm Aura"] = 300
     end
 end)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
@@ -834,8 +824,12 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         FpsCap = 30,
         BlockAcc = false,
         BlackScreen = false,
-        FarmBoneForx2EXP = true,
+        FarmBoneForx2EXP = false,
         AutoGodhuman = (getgenv().KaitunState.AutoGodhuman ~= false),
+        ["Distance Farm Aura"] = 300,
+        ["Auto Attack All Mob and Boss"] = (getgenv().KaitunState.AuraFarm == true),
+        ["Kill Mob"] = (getgenv().KaitunState.AuraFarm == true),
+        ["Bring Mob"] = true,
         WebhookEnabled = true,
         WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
         WebhookIntervalMinutes = 5,
