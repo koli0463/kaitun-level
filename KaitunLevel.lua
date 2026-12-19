@@ -90,6 +90,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
     Tracker = false,
     AutoGodhuman = true,
+    DisableRendering = false,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -163,6 +164,44 @@ ui:AddManualToggle("Auto Godhuman", "Tự cày Mastery Melee & tự mua Godhuman
         end
     end
 end)
+
+-- Black Screen + Disable 3D Rendering Overlay ("Kaitun Lizzarx")
+local blackGui = Instance.new("ScreenGui")
+blackGui.Name = "KaitunLizzarxBlackScreen"
+blackGui.IgnoreGuiInset = true
+blackGui.DisplayOrder = -1
+blackGui.ResetOnSpawn = false
+blackGui.Enabled = false
+blackGui.Parent = ui.ScreenGui.Parent
+
+local blackFrame = Instance.new("Frame")
+blackFrame.Size = UDim2.fromScale(1, 1)
+blackFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+blackFrame.BorderSizePixel = 0
+blackFrame.Parent = blackGui
+
+local blackLbl = Instance.new("TextLabel")
+blackLbl.Size = UDim2.new(1, 0, 0, 60)
+blackLbl.Position = UDim2.new(0, 0, 0.5, -30)
+blackLbl.BackgroundTransparency = 1
+blackLbl.Font = Enum.Font.GothamBold
+blackLbl.TextSize = 28
+blackLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
+blackLbl.Text = "Kaitun Lizzarx"
+blackLbl.Parent = blackFrame
+
+local function applyDisableRendering(enabled)
+    blackGui.Enabled = enabled
+    pcall(function()
+        game:GetService("RunService"):Set3dRenderingEnabled(not enabled)
+    end)
+end
+
+ui:AddManualToggle("Disable Rendering (Black Screen)", "Tắt render 3D + màn hình đen 'Kaitun Lizzarx' giảm tải CPU/GPU", getgenv().KaitunState.DisableRendering, function(v)
+    getgenv().KaitunState.DisableRendering = v
+    applyDisableRendering(v)
+end)
+applyDisableRendering(getgenv().KaitunState.DisableRendering)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
     local clean = string.gsub(tostring(jobId or ""), "%s+", "")
     if clean ~= "" then
