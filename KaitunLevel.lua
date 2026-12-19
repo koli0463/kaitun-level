@@ -808,10 +808,10 @@ task.spawn(function()
     end
 end)
 
--- Deploy Banana kaitunbf (Enabled by default unless getgenv().ENABLE_BANANA_KAITUN == false)
+-- Deploy Banana mainbf (supports Kill Mob, Distance Farm Aura, Pull Lever, etc.)
 if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAUNCHED then
     getgenv().__BANANA_KAITUN_LAUNCHED = true
-    getgenv().__BANANA_SCRIPT_ROUTE = "kaitunbf"
+    getgenv().__BANANA_SCRIPT_ROUTE = "mainbf"
 
     local bananaConfig = {
         ScriptName = "kaitunLevel",
