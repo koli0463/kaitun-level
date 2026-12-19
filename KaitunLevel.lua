@@ -204,10 +204,9 @@ ui:AddManualToggle("Disable Rendering (Black Screen)", "Tắt render 3D + màn h
 end)
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
-ui:AddManualToggle("Aura Farm (Radius 300)", "Bật Auto Attack All Mob and Boss + Distance Farm Aura = 300 của Banana", getgenv().KaitunState.AuraFarm, function(v)
+ui:AddManualToggle("Aura Farm (Radius 300)", "Bật Kill Mob + Distance Farm Aura = 300 của Banana (không ảnh hưởng Boss)", getgenv().KaitunState.AuraFarm, function(v)
     getgenv().KaitunState.AuraFarm = v
     if type(getgenv().Config) == "table" then
-        getgenv().Config["Auto Attack All Mob and Boss"] = v
         getgenv().Config["Kill Mob"] = v
         getgenv().Config["Distance Farm Aura"] = 300
     end
@@ -827,7 +826,6 @@ if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAU
         FarmBoneForx2EXP = false,
         AutoGodhuman = (getgenv().KaitunState.AutoGodhuman ~= false),
         ["Distance Farm Aura"] = 300,
-        ["Auto Attack All Mob and Boss"] = (getgenv().KaitunState.AuraFarm == true),
         ["Kill Mob"] = (getgenv().KaitunState.AuraFarm == true),
         ["Bring Mob"] = true,
         WebhookEnabled = true,
