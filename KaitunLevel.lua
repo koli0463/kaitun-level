@@ -41,7 +41,7 @@ if (type(getgenv().Key) ~= "string" or getgenv().Key == "") and isfile and isfil
         end
     end)
 end
-getgenv().Key = getgenv().Key or ""
+getgenv().Key = (type(getgenv().Key) == "string" and getgenv().Key ~= "") and getgenv().Key or "64f00fbe7611e284be4acb47"
 
 -- Auto-select Team if not spawned yet (helps fresh Level 1 accounts start immediately)
 if lp.Team == nil then
