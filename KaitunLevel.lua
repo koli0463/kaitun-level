@@ -94,6 +94,7 @@ getgenv().KaitunState = getgenv().KaitunState or {
     WebhookEnabled = true,
     WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
     Tracker = false,
+    AutoGodhuman = true,
 }
 
 -- Create UI Window ("Kaitun Level")
@@ -157,6 +158,9 @@ ui:AddManualToggle("Discord Webhook (5 phút/lần)", "Gửi báo cáo trạng t
 end)
 ui:AddManualToggle("Tracker", "ESP khoảng cách Mirage, đảo Event Sea 3 & Location Sea 2/3", getgenv().KaitunState.Tracker, function(v)
     getgenv().KaitunState.Tracker = v
+end)
+ui:AddManualToggle("Auto Godhuman", "Tự động kiểm tra & mua Godhuman khi đủ điều kiện", getgenv().KaitunState.AutoGodhuman, function(v)
+    getgenv().KaitunState.AutoGodhuman = v
 end)
 ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
     local clean = string.gsub(tostring(jobId or ""), "%s+", "")
