@@ -19,6 +19,47 @@ local HttpService = game:GetService("HttpService")
 
 local lp = Players.LocalPlayer
 
+-- ============================================================================
+-- -1. PASSIVE READ-ONLY GUARD: ABORT IF BANANA CAT HUB V2 IS ALREADY RUNNING
+-- ============================================================================
+local function isBananaHubAlreadyRunning()
+    local g = getgenv()
+    if type(g.Options) == "table" and g.Options["Start Farm"] ~= nil and g.Options["Select Method Farm"] ~= nil then
+        return true, "getgenv().Options already contains 'Start Farm' & 'Select Method Farm'"
+    end
+    if type(g.Settings) == "table" and g.__BANANA_SCRIPT_ROUTE == "mainbf" then
+        return true, "getgenv().Settings exists with __BANANA_SCRIPT_ROUTE == 'mainbf'"
+    end
+    local guiNames = {
+        "Nousigi Hub GUI",
+        "Nousigi Hub Btn",
+        "Nousigi Hub Notification",
+    }
+    local roots = { CoreGui, lp:FindFirstChild("PlayerGui") }
+    if gethui then
+        local okH, h = pcall(gethui)
+        if okH and h then table.insert(roots, h) end
+    end
+    for _, root in ipairs(roots) do
+        if root then
+            for _, gName in ipairs(guiNames) do
+                if root:FindFirstChild(gName) then
+                    return true, string.format("Found %q in %s", gName, root.Name)
+                end
+            end
+        end
+    end
+    return false, nil
+end
+
+if getgenv().ALLOW_ATTACH_EXISTING_BANANA ~= true then
+    local alreadyRunning, reason = isBananaHubAlreadyRunning()
+    if alreadyRunning then
+        warn("[KaitunLevel][GUARD] Banana Cat Hub V2 is already running (" .. tostring(reason) .. "). Aborting launch to prevent override.")
+        return
+    end
+end
+
 local mySessionId = os.clock() + math.random()
 getgenv().__KAITUN_SESSION_ID = mySessionId
 
@@ -339,20 +380,36 @@ local sessionStart = os.clock()
 -- ============================================================================
 -- 4. HEADLESS FLAG INTERFACE (VERIFIED FROM flags_manifest.md)
 -- ============================================================================
-local VOLATILE_ITEMS = {
-    "Library Key",
-    "Hidden Key",
-    "Flower 1",
-    "Flower 2",
-    "Flower 3",
+-- Group A: Boss / Rare volatile items -> HOLD HOP + enable Banana's native "Tween Safe if have Items"
+local TWEEN_SAFE_ITEMS = {
     "God's Chalice",
     "Sweet Chalice",
     "Fist of Darkness",
 }
 
+-- Group B: Key / Flower volatile items -> HOLD HOP ONLY (do NOT trigger "Tween Safe if have Items")
+local HOLD_HOP_ONLY_ITEMS = {
+    "Library Key",
+    "Hidden Key",
+    "Flower 1",
+    "Flower 2",
+    "Flower 3",
+}
+
+local VOLATILE_ITEMS = {}
+local TWEEN_SAFE_LOOKUP = {}
+local HOLD_HOP_ONLY_LOOKUP = {}
 local VOLATILE_LOOKUP = {}
-for _, name in ipairs(VOLATILE_ITEMS) do
+
+for _, name in ipairs(TWEEN_SAFE_ITEMS) do
+    TWEEN_SAFE_LOOKUP[name] = true
     VOLATILE_LOOKUP[name] = true
+    table.insert(VOLATILE_ITEMS, name)
+end
+for _, name in ipairs(HOLD_HOP_ONLY_ITEMS) do
+    HOLD_HOP_ONLY_LOOKUP[name] = true
+    VOLATILE_LOOKUP[name] = true
+    table.insert(VOLATILE_ITEMS, name)
 end
 
 local BANANA_HOP_TOGGLES = {
@@ -786,6 +843,15 @@ local Runtime = {
 local modeSwitchLock = false
 local renderExclusiveCoreStatus
 
+local function hasTweenSafeItem(volList)
+    for _, itemName in ipairs(volList or {}) do
+        if TWEEN_SAFE_LOOKUP[itemName] then
+            return true
+        end
+    end
+    return false
+end
+
 local function enforceVolatileSafeGuard()
     local volList = scanLiveVolatileTools()
     if #Runtime.VolatileItems > #volList then
@@ -794,13 +860,18 @@ local function enforceVolatileSafeGuard()
         Runtime.VolatileItems = volList
     end
     local hasVolatile = (#volList > 0)
+    local needTweenSafe = hasTweenSafeItem(volList)
     if hasVolatile then
         getgenv().AUTO_REEXEC_KAITUN = getgenv().KaitunState.AutoExecute
         if isBananaOptionsReady() then
             for _, hopFlag in ipairs(BANANA_HOP_TOGGLES) do
                 setBananaToggle(hopFlag, false)
             end
-            setBananaToggle("Tween Safe if have Items", true)
+            if needTweenSafe then
+                setBananaToggle("Tween Safe if have Items", true)
+            else
+                setBananaToggle("Tween Safe if have Items", false)
+            end
         end
     end
     return hasVolatile, volList
@@ -975,7 +1046,7 @@ local function SetFarmMode(targetMode, reason)
         setBananaToggle("Attack No Animation ", true)
         setBananaToggle("Boost Fps", true)
         setBananaToggle("Remove Notifications", true)
-        setBananaToggle("Tween Safe if have Items", (getgenv().KaitunState.SafeZoneChalice == true) or (#Runtime.VolatileItems > 0))
+        setBananaToggle("Tween Safe if have Items", hasTweenSafeItem(Runtime.VolatileItems))
 
         -- STEP 3: SET NEW MODE PARAMETERS -> STEP 4: ENABLE MAIN TOGGLE
         if targetMode == "AuraFarm" then
