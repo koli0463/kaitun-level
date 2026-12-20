@@ -1,58 +1,202 @@
 --[[
-    Kaitun Level — Personal Blox Fruits Kaitun Controller (Integrated with Banana kaitunbf)
-    Priority Order:
-      1. Chalice Protection (SafeZone)
-      2. rip_indra + Sealed King (Priority #1: Stage 0 -> Stage 3)
-      3. Race V3 (Wenlocktoad)
-      4. Dough King (ONLY if rip_indra Stage >= 1 AND missing Mirror Fractal)
-      5. Mirage Island + Blue Gear + Pull Lever
-      6. Items & Haki via Banana kaitunbf (including Kabucha, Skull Guitar, CDK, Godhuman)
-      7. Idle Fallback -> Farm Level via Banana kaitunbf
+    Kaitun Level — Headless State-Machine Wrapper for Banana Cat Hub V2 (mainbf)
+    Architecture:
+      - 100% Headless orchestration of verified flags from flags_manifest.md (getgenv().Options / Settings)
+      - Zero-Frame suppression of original Banana Cat Hub V2 UI (Nousigi Hub GUI / Btn / Notification)
+      - Strict Mutual Exclusion Mode Switching: Shutdown Old -> Stop Tween -> 0.8s Settle -> Set Params -> Enable
+      - Authoritative v30+ Stash, Weapons & 9-Style Melee Mastery verification (Zero cache / getgc false-positives)
+      - Volatile Item Safe Guard: Holds all ServerHops / Rejoins when holding Chalices, Keys, Flowers, or Fist
 ]]
 
 repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TeleportService = game:GetService("TeleportService")
-local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 
 local lp = Players.LocalPlayer
+
+-- ============================================================================
+-- 0. ZERO-FRAME HEADLESS BLOCKING OF ORIGINAL BANANA CAT HUB V2 UI
+-- ============================================================================
+local OUR_GUI_WHITELIST = {
+    ["KaitunLevelUI"] = true,
+    ["KaitunLizzarxBlackScreen"] = true,
+}
+
+local BANANA_EXACT_GUIS = {
+    ["Nousigi Hub GUI"] = true,
+    ["Nousigi Hub Btn"] = true,
+    ["Nousigi Hub Notification"] = true,
+}
+
+local NATIVE_PLAYERGUI_IGNORE = {
+    ["Main"] = true, ["Inventory"] = true, ["Backpack"] = true, ["HUDRoot"] = true,
+    ["HUDNoInset"] = true, ["Notifications"] = true, ["Topbar"] = true, ["StatsRoot"] = true,
+    ["ShopMenuRoot"] = true, ["FruitShopAndDealer"] = true, ["MapRoot"] = true,
+    ["PlayerProfile"] = true, ["TitlesMenu"] = true, ["Popups"] = true, ["Prompt"] = true,
+    ["DialogueGui"] = true, ["LoadingGui"] = true, ["TeleportBlackscreen"] = true,
+    ["CustomCursor"] = true, ["RaceEnergyUI"] = true, ["TransformationHUD"] = true,
+}
+
+local NATIVE_COREGUI_IGNORE = {
+    ["RobloxGui"] = true, ["TeleportGui"] = true, ["RobloxPromptGui"] = true,
+    ["ExperienceChat"] = true, ["PlayerList"] = true, ["PurchasePromptApp"] = true,
+    ["InGameFullscreenTitleBarScreen"] = true, ["CaptureManager"] = true,
+    ["CaptureOverlay"] = true, ["ScreenshotsCarousel"] = true, ["FoundationOverlay"] = true,
+}
+
+local lockedBananaGuis = {}
+local watchedCandidateGuis = {}
+
+local function lockGuiHidden(sg)
+    if not sg or OUR_GUI_WHITELIST[sg.Name] then return end
+    pcall(function()
+        if sg:IsA("LayerCollector") then
+            sg.Enabled = false
+        end
+        for _, ch in ipairs(sg:GetChildren()) do
+            if ch:IsA("GuiObject") then
+                ch.Visible = false
+            end
+        end
+    end)
+    if lockedBananaGuis[sg] then return end
+    lockedBananaGuis[sg] = true
+
+    pcall(function()
+        if sg:IsA("LayerCollector") then
+            sg:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if sg.Enabled then
+                    sg.Enabled = false
+                end
+            end)
+        end
+        sg.ChildAdded:Connect(function(ch)
+            if ch:IsA("GuiObject") then
+                ch.Visible = false
+                ch:GetPropertyChangedSignal("Visible"):Connect(function()
+                    if ch.Visible then
+                        ch.Visible = false
+                    end
+                end)
+            end
+        end)
+        for _, ch in ipairs(sg:GetChildren()) do
+            if ch:IsA("GuiObject") then
+                ch:GetPropertyChangedSignal("Visible"):Connect(function()
+                    if ch.Visible then
+                        ch.Visible = false
+                    end
+                end)
+            end
+        end
+    end)
+end
+
+local function isBananaScreenGui(sg)
+    if not sg or not sg:IsA("ScreenGui") then return false end
+    if OUR_GUI_WHITELIST[sg.Name] then return false end
+    if NATIVE_PLAYERGUI_IGNORE[sg.Name] or NATIVE_COREGUI_IGNORE[sg.Name] then return false end
+    if BANANA_EXACT_GUIS[sg.Name] then return true end
+    local lowName = string.lower(sg.Name)
+    if string.find(lowName, "nousigi", 1, true) or string.find(lowName, "banana", 1, true) then
+        return true
+    end
+    for _, desc in ipairs(sg:GetDescendants()) do
+        if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+            local t = tostring(desc.Text or "")
+            if string.find(t, "Banana Cat", 1, true) or string.find(t, "Nousigi Hub", 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function inspectAndGuardGui(inst)
+    if not inst or not inst:IsA("ScreenGui") then return end
+    if OUR_GUI_WHITELIST[inst.Name] or NATIVE_PLAYERGUI_IGNORE[inst.Name] or NATIVE_COREGUI_IGNORE[inst.Name] then
+        return
+    end
+    if isBananaScreenGui(inst) then
+        lockGuiHidden(inst)
+        return
+    end
+    if not watchedCandidateGuis[inst] then
+        watchedCandidateGuis[inst] = true
+        pcall(function()
+            inst.DescendantAdded:Connect(function(desc)
+                if lockedBananaGuis[inst] then return end
+                if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+                    local t = tostring(desc.Text or "")
+                    if string.find(t, "Banana Cat", 1, true) or string.find(t, "Nousigi Hub", 1, true) then
+                        lockGuiHidden(inst)
+                    end
+                end
+            end)
+        end)
+    end
+end
+
+local function installZeroFrameBananaBlocker()
+    local roots = {}
+    if gethui then
+        local okH, h = pcall(gethui)
+        if okH and h then table.insert(roots, h) end
+    end
+    table.insert(roots, CoreGui)
+    local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+    if pg then table.insert(roots, pg) end
+
+    for _, root in ipairs(roots) do
+        pcall(function()
+            for _, ch in ipairs(root:GetChildren()) do
+                inspectAndGuardGui(ch)
+            end
+            root.ChildAdded:Connect(function(ch)
+                inspectAndGuardGui(ch)
+            end)
+        end)
+    end
+end
+
+installZeroFrameBananaBlocker()
+
+-- ============================================================================
+-- 1. BOOTSTRAP, KEY, FPS CAP & TELEPORT PERSISTENCE
+-- ============================================================================
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local CommF = Remotes:WaitForChild("CommF_")
-local CommE = Remotes:FindFirstChild("CommE")
 
 local DEFAULT_UI_URL = "https://raw.githubusercontent.com/koli0463/kaitun-level/main/KaitunUI.lua"
 local DEFAULT_MAIN_URL = "https://raw.githubusercontent.com/koli0463/kaitun-level/main/KaitunLevel.lua"
 
--- FPS Cap 30
 if setfpscap then
     pcall(setfpscap, 30)
 end
 
--- Valid 24-char Banana Hub Key (never read unrelated verified_key.txt from other hubs)
 local DEFAULT_BANANA_KEY = "64f00fbe7611e284be4acb47"
 if type(getgenv().Key) ~= "string" or not string.match(getgenv().Key, "^%x+$") or #getgenv().Key ~= 24 then
     getgenv().Key = DEFAULT_BANANA_KEY
 end
 
--- Auto-select Team if not spawned yet (helps fresh Level 1 accounts start immediately)
 if lp.Team == nil then
     pcall(function()
         CommF:InvokeServer("SetTeam", "Pirates")
     end)
 end
 
--- Persist KaitunLevel across server hops / sea teleports
 if getgenv().AUTO_REEXEC_KAITUN ~= false and not getgenv().__KAITUN_QOT_SET then
     local qot = queue_on_teleport or (syn and syn.queue_on_teleport)
     if qot then
         getgenv().__KAITUN_QOT_SET = true
         pcall(function()
             qot(string.format(
-                'getgenv().Key = %q; loadstring(game:HttpGet(%q))()',
+                'if getgenv().AUTO_REEXEC_KAITUN ~= false then getgenv().Key = %q; loadstring(game:HttpGet(%q))() end',
                 tostring(getgenv().Key),
                 DEFAULT_MAIN_URL
             ))
@@ -60,113 +204,64 @@ if getgenv().AUTO_REEXEC_KAITUN ~= false and not getgenv().__KAITUN_QOT_SET then
     end
 end
 
--- Load KaitunUI Library
-local RAW_UI_URL = getgenv().KAITUN_UI_URL or DEFAULT_UI_URL
+-- Load KaitunUI Library (with cache-busting query for latest GitHub raw version)
+local RAW_UI_URL = getgenv().KAITUN_UI_URL or (DEFAULT_UI_URL .. "?v=" .. tostring(math.floor(os.time() / 60)))
 local KaitunUI
-local okUI, uiRes = pcall(function()
-    return loadstring(game:HttpGet(RAW_UI_URL))()
-end)
-if okUI and type(uiRes) == "table" then
-    KaitunUI = uiRes
-elseif isfile and isfile("KaitunUI.lua") then
+if getgenv().USE_LOCAL_KAITUN_UI and isfile and isfile("KaitunUI.lua") then
     KaitunUI = loadfile("KaitunUI.lua")()
 else
-    warn("[KaitunLevel] Failed to load KaitunUI library:", tostring(uiRes))
-    return
+    local okUI, uiRes = pcall(function()
+        return loadstring(game:HttpGet(RAW_UI_URL))()
+    end)
+    if okUI and type(uiRes) == "table" then
+        KaitunUI = uiRes
+    elseif isfile and isfile("KaitunUI.lua") then
+        KaitunUI = loadfile("KaitunUI.lua")()
+    else
+        warn("[KaitunLevel] Failed to load KaitunUI library:", tostring(uiRes))
+        return
+    end
 end
 
--- State flags controlled by Manual tab
-getgenv().KaitunState = getgenv().KaitunState or {
-    AutoRipIndra = true,
-    AutoDoughKing = true, -- Conditional: ONLY when Stage >= 1 and Mirror Fractal == 0
-    AutoMirageLever = true,
-    AutoRaceV3 = true,
-    SafeZoneChalice = true,
-    SmartHop = false,     -- Optional aggressive hop override (Banana AutoHop handles normal hops)
-    IdleFarmLevel = true,
-    AutoBuyFruits = true,
-    AutoExecute = true,
-    WebhookEnabled = true,
-    WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
-    Tracker = false,
-    AutoGodhuman = true,
-    DisableRendering = false,
-    AuraFarm = false,
+-- ============================================================================
+-- 2. CONTROLLER STATE (ENABLE KAITUN & DISABLE RENDERING ALWAYS ON BY DEFAULT)
+-- ============================================================================
+local prevState = type(getgenv().KaitunState) == "table" and getgenv().KaitunState or {}
+
+getgenv().KaitunState = {
+    EnableKaitun      = true, -- Always ON at startup per specification
+    DisableRendering  = true, -- Always ON at startup per specification
+    AutoMasteryRouter = (prevState.AutoMasteryRouter ~= false),
+    ForceAuraFarm     = (prevState.ForceAuraFarm == true),
+    ForceAutoBone     = (prevState.ForceAutoBone == true),
+    ForceAutoKatakuri = (prevState.ForceAutoKatakuri == true),
+    AutoRipIndra      = (prevState.AutoRipIndra ~= false),
+    AutoDoughKing     = (prevState.AutoDoughKing ~= false),
+    AutoMirageLever   = (prevState.AutoMirageLever ~= false),
+    AutoRaceV3        = (prevState.AutoRaceV3 ~= false),
+    SafeZoneChalice   = (prevState.SafeZoneChalice ~= false),
+    AutoGodhuman      = (prevState.AutoGodhuman ~= false),
+    AutoItems         = (prevState.AutoItems ~= false),
+    IdleFarmLevel     = (prevState.IdleFarmLevel ~= false),
+    AutoBuyFruits     = (prevState.AutoBuyFruits ~= false),
+    AutoExecute       = (prevState.AutoExecute ~= false),
+    WebhookEnabled    = (prevState.WebhookEnabled ~= false),
+    WebhookUrl        = prevState.WebhookUrl or "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
+    Tracker           = (prevState.Tracker == true),
 }
 
--- Create UI Window ("Kaitun Level")
 local ui = KaitunUI.CreateWindow({
-    Title = "Kaitun Level",
+    Title = "Kaitun Level • " .. lp.Name,
     LogoImage = getgenv().KAITUN_LOGO_ID or "",
 })
+if not ui.SetActiveFlags then
+    ui.SetActiveFlags = function() end
+end
 
--- 1) TOP HERO SECTION (~30% center prominence): Core Status
-local cLevel  = ui:AddCoreStatus("Level", "Loading...", false)
-local cRace   = ui:AddCoreStatus("Race / V3", "Loading...", false)
-local cLever  = ui:AddCoreStatus("Pull Lever", "Checking...", false)
-local cIndra  = ui:AddCoreStatus("rip_indra", "Stage ?", false)
-local cMirror = ui:AddCoreStatus("Mirror Fractal", "Checking...", false)
-local cValk   = ui:AddCoreStatus("Valkyrie Helm", "Checking...", false)
+-- Black Screen + 3D Rendering Disabler Overlay ("Kaitun Lizzarx")
+local existingBlack = ui.ScreenGui.Parent:FindFirstChild("KaitunLizzarxBlackScreen")
+if existingBlack then existingBlack:Destroy() end
 
--- 2) BOTTOM SECTION: Items, Melee & Session Stats
-local iBeli     = ui:AddItemStatus("Beli: $0", true)
-local iFrags    = ui:AddItemStatus("Fragments: 0", true)
-local iSession  = ui:AddItemStatus("Session: 00:00", true)
-local iGodhuman = ui:AddItemStatus("Godhuman", false)
-local iSkull    = ui:AddItemStatus("Skull Guitar", false)
-local iCDK      = ui:AddItemStatus("CDK", false)
-local iKabucha  = ui:AddItemStatus("Kabucha", false)
-local iHallow   = ui:AddItemStatus("Hallow Scythe", false)
-local iSpikey   = ui:AddItemStatus("Spikey Trident", false)
-
-local sessionStart = os.clock()
-
--- 3) MANUAL TAB TOGGLES
-ui:AddManualToggle("Auto rip_indra (Ưu tiên #1)", "Đánh rip_indra & tự kích hoạt Sealed King", getgenv().KaitunState.AutoRipIndra, function(v)
-    getgenv().KaitunState.AutoRipIndra = v
-end)
-ui:AddManualToggle("Auto Dough King (Nếu thiếu Mirror)", "Chỉ kích hoạt khi đã xong rip_indra nhưng thiếu Mirror Fractal", getgenv().KaitunState.AutoDoughKing, function(v)
-    getgenv().KaitunState.AutoDoughKing = v
-end)
-ui:AddManualToggle("Auto Mirage & Pull Lever", "Tự bay Mirage lấy Blue Gear & gạt cần Temple", getgenv().KaitunState.AutoMirageLever, function(v)
-    getgenv().KaitunState.AutoMirageLever = v
-end)
-ui:AddManualToggle("Auto Race V3", "Tự nhận & trả nhiệm vụ Wenlocktoad lên V3", getgenv().KaitunState.AutoRaceV3, function(v)
-    getgenv().KaitunState.AutoRaceV3 = v
-end)
-ui:AddManualToggle("SafeZone Khi Có Chalice", "Tự về Castle SafeZone ngay khi nhặt được Chalice", getgenv().KaitunState.SafeZoneChalice, function(v)
-    getgenv().KaitunState.SafeZoneChalice = v
-end)
-ui:AddManualToggle("Force Priority Hop (Sea 3)", "Ép nhảy server tìm rip_indra / Mirage ngay lập tức", getgenv().KaitunState.SmartHop, function(v)
-    getgenv().KaitunState.SmartHop = v
-end)
-ui:AddManualToggle("Banana Kaitun (Items & Idle Level)", "Chạy Banana kaitunbf cày Items + Farm Level khi nhàn rỗi", getgenv().KaitunState.IdleFarmLevel, function(v)
-    getgenv().KaitunState.IdleFarmLevel = v
-end)
-ui:AddManualToggle("Auto Buy Fruit (Shop & Mirage)", "Tự mua Lightning/Rumble, Kitsune, Dragon, Control, Venom", getgenv().KaitunState.AutoBuyFruits, function(v)
-    getgenv().KaitunState.AutoBuyFruits = v
-end)
-ui:AddManualToggle("Auto Execute (Khi Hop / Đổi Sea)", "Tự chạy lại Kaitun Level sau khi teleport", getgenv().KaitunState.AutoExecute, function(v)
-    getgenv().KaitunState.AutoExecute = v
-    getgenv().AUTO_REEXEC_KAITUN = v
-end)
-ui:AddManualToggle("Discord Webhook (5 phút/lần)", "Gửi báo cáo trạng thái Kaitun về Discord Webhook", getgenv().KaitunState.WebhookEnabled, function(v)
-    getgenv().KaitunState.WebhookEnabled = v
-end)
-ui:AddManualToggle("Tracker", "ESP khoảng cách Mirage, đảo Event Sea 3 & Location Sea 2/3", getgenv().KaitunState.Tracker, function(v)
-    getgenv().KaitunState.Tracker = v
-end)
-ui:AddManualToggle("Auto Godhuman", "Tự cày Mastery Melee & tự mua Godhuman ngay khi đủ điều kiện", getgenv().KaitunState.AutoGodhuman, function(v)
-    getgenv().KaitunState.AutoGodhuman = v
-    if type(getgenv().Config) == "table" then
-        getgenv().Config.AutoGodhuman = v
-        if type(getgenv().Config.GetItems) == "table" and type(getgenv().Config.GetItems.Melee) == "table" then
-            getgenv().Config.GetItems.Melee["Godhuman"] = v
-        end
-    end
-end)
-
--- Black Screen + Disable 3D Rendering Overlay ("Kaitun Lizzarx")
 local blackGui = Instance.new("ScreenGui")
 blackGui.Name = "KaitunLizzarxBlackScreen"
 blackGui.IgnoreGuiInset = true
@@ -191,113 +286,450 @@ blackLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
 blackLbl.Text = "Kaitun Lizzarx"
 blackLbl.Parent = blackFrame
 
-local function applyDisableRendering(enabled)
-    blackGui.Enabled = enabled
+local function applyDisableRendering(isDisabled)
+    local flag = (isDisabled == true)
+    blackGui.Enabled = flag
     pcall(function()
-        game:GetService("RunService"):Set3dRenderingEnabled(not enabled)
+        RunService:Set3dRenderingEnabled(not flag)
     end)
 end
 
-ui:AddManualToggle("Disable Rendering (Black Screen)", "Tắt render 3D + màn hình đen 'Kaitun Lizzarx' giảm tải CPU/GPU", getgenv().KaitunState.DisableRendering, function(v)
-    getgenv().KaitunState.DisableRendering = v
-    applyDisableRendering(v)
-end)
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
-ui:AddManualToggle("Aura Farm (Radius 300)", "Bật Kill Mob + Distance Farm Aura = 300 chuẩn của Banana", getgenv().KaitunState.AuraFarm, function(v)
-    getgenv().KaitunState.AuraFarm = v
-    if type(getgenv().Config) == "table" then
-        getgenv().Config["Kill Mob"] = v
-        getgenv().Config["Distance Farm Aura"] = 300
-    end
-end)
-ui:AddInputAction("Join JobId", "Dán JobId vào đây...", "Join", function(jobId)
-    local clean = string.gsub(tostring(jobId or ""), "%s+", "")
-    if clean ~= "" then
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, clean, lp)
-    end
-end)
+-- ============================================================================
+-- 3. SHOWING TAB CARDS (CORE HERO + MELEE MASTERY, ECONOMY & STASH GRID)
+-- ============================================================================
+local cLevel  = ui:AddCoreStatus("Level", "Checking...", false)
+local cRace   = ui:AddCoreStatus("Race / V3", "Checking...", false)
+local cLever  = ui:AddCoreStatus("Pull Lever", "Checking...", false)
+local cIndra  = ui:AddCoreStatus("rip_indra", "Stage 0", false)
+local cMirror = ui:AddCoreStatus("Mirror Fractal", "Missing (x0)", false)
+local cValk   = ui:AddCoreStatus("Valkyrie Helm", "Missing", false)
 
--- Inventory Helper (with PlayerGui fallback for v30.1.7-Sea3 getInventory == nil)
-local TRACKED_ITEMS = {
-    ["Mirror Fractal"] = true,
-    ["Valkyrie Helm"] = true,
-    ["Skull Guitar"] = true,
-    ["Cursed Dual Katana"] = true,
-    ["Kabucha"] = true,
-    ["Hallow Scythe"] = true,
-    ["Spikey Trident"] = true,
-    ["Buddy Sword"] = true,
+local iBeli         = ui:AddItemStatus("Beli: $0", true)
+local iFrags        = ui:AddItemStatus("Fragments: 0", true)
+local iBonesSession = ui:AddItemStatus("Bones: 0 | 00:00", true)
+
+local iGodhuman     = ui:AddItemStatus("Godhuman: Missing (0/9)", false)
+local iV1Melees     = ui:AddItemStatus("V1 Base: 0/4 (400)", false)
+local iSuperhuman   = ui:AddItemStatus("Superhuman: 0/400", false)
+
+local iDeathStep    = ui:AddItemStatus("Death Step: 0/400", false)
+local iSharkman     = ui:AddItemStatus("Sharkman: 0/400", false)
+local iElectricClaw = ui:AddItemStatus("Electric Claw: 0/400", false)
+
+local iDragonTalon  = ui:AddItemStatus("Dragon Talon: 0/400", false)
+local iSkull        = ui:AddItemStatus("Skull Guitar: Missing", false)
+local iCDK          = ui:AddItemStatus("CDK: Missing", false)
+
+local iSpikey       = ui:AddItemStatus("Spikey Trident: Missing", false)
+local iHallow       = ui:AddItemStatus("Hallow Scythe: Missing", false)
+local iKabucha      = ui:AddItemStatus("Kabucha: Missing", false)
+
+local sessionStart = os.clock()
+
+-- ============================================================================
+-- 4. HEADLESS FLAG INTERFACE (VERIFIED FROM flags_manifest.md)
+-- ============================================================================
+local VOLATILE_ITEMS = {
+    "Library Key",
+    "Hidden Key",
+    "Flower 1",
+    "Flower 2",
+    "Flower 3",
+    "God's Chalice",
+    "Sweet Chalice",
+    "Fist of Darkness",
 }
 
-local cachedOwned = {}
+local VOLATILE_LOOKUP = {}
+for _, name in ipairs(VOLATILE_ITEMS) do
+    VOLATILE_LOOKUP[name] = true
+end
 
-local function getOwnedItems()
-    local owned = {}
-    for k, v in pairs(cachedOwned) do
-        owned[k] = v
+local BANANA_HOP_TOGGLES = {
+    "Auto rejoin Disconnect",
+    "Hop Find Katakuri",
+    "Hop Find Dough King",
+    "Hop Find Darkbeard",
+    "Hop Server [Trial Or Pull Lever]",
+    "Hop Server [ Haki color or Legendary Sword]",
+    "Hop Server Find Boss",
+    "Hop Server Find Boss Cursed Captain",
+    "Auto Get Cyborg Hop Collect Chest",
+    "Hop Server [ Next Night or Near Full Moon > 2m ]",
+    "Hop Find Tyrant (Risk)",
+    "Hop Find Less Eyes for Tyrant",
+    "Teleport To Fruit [ Hop Server ]",
+    "Auto Chest Hop",
+    "Farm Observation [ Hop Server ]",
+    "Random Hop (No Web API)",
+    "Auto Yoru Mini (Hop Server)",
+    "Hop Sever Raid",
+    "Hop Server Secret Quest Side",
+    "Hop Server Secret Quest Boss",
+    "Hop Server Elite Hunter\"",
+}
+
+local MODE_SHUTDOWN_TOGGLES = {
+    "Start Farm",
+    "Auto Quest [Katakuri/Bone/Tyrant]",
+    "Auto Farm Mastery 600 Melees",
+    "Auto Farm Mastery 600 Sword In Inventory",
+    "Farm Mastery",
+    "Farm Material",
+    "Auto Secret Quest",
+    "Auto Secret Quest Side",
+    "Auto Secret Quest Boss",
+    "Auto CDK",
+    "Auto Soul Guitar",
+    "Auto Tushita",
+    "Auto Yama",
+    "Auto Saber",
+    "Auto TTK",
+    "Auto New World",
+    "Auto Third World",
+    "Auto Summon Rip Indra",
+    "Attack Rip Indra",
+    "Auto Touch Pad Haki",
+    "Summon Dough King",
+    "Attack Dough King",
+    "Hop Find Dough King",
+    "Hop Find Katakuri",
+    "Auto Find Mirage",
+    "Auto Pull Lever",
+    "Auto Turn On V3 Near Door",
+    "Hop Server [Trial Or Pull Lever]",
+    "Auto Upgrade Race V2-V3",
+    "Auto Trade Bone",
+    "Kill Mob",
+    "Auto Attack All Mob and Boss",
+}
+
+local function isBananaOptionsReady()
+    local opts = getgenv().Options
+    return type(opts) == "table"
+        and type(opts["Start Farm"]) == "table"
+        and type(opts["Select Method Farm"]) == "table"
+        and type(opts["Distance Farm Aura"]) == "table"
+end
+
+local function getBananaSetting(flagName)
+    local st = getgenv().Settings
+    if type(st) == "table" and st[flagName] ~= nil then
+        return st[flagName]
+    end
+    local opts = getgenv().Options
+    local opt = type(opts) == "table" and opts[flagName] or nil
+    if type(opt) == "table" then
+        return opt.value
+    end
+    return nil
+end
+
+local function setBananaToggle(flagName, targetBool)
+    local opts = getgenv().Options
+    local opt = type(opts) == "table" and opts[flagName] or nil
+    if type(opt) ~= "table" then return false end
+    local desired = (targetBool == true)
+    local cur = getBananaSetting(flagName)
+    if cur == desired and opt.value == desired then
+        return true
+    end
+    local fc = opt.FunctionCreate
+    if type(fc) == "table" and type(fc.SetStage) == "function" then
+        local ok = pcall(fc.SetStage, desired)
+        if type(getgenv().Settings) == "table" then
+            getgenv().Settings[flagName] = desired
+        end
+        return ok
+    end
+    return false
+end
+
+local function setBananaValue(flagName, val)
+    local opts = getgenv().Options
+    local opt = type(opts) == "table" and opts[flagName] or nil
+    if type(opt) ~= "table" then return false end
+    local fc = opt.FunctionCreate
+    if type(fc) == "table" and type(fc.SetValue) == "function" then
+        local ok = pcall(fc.SetValue, val)
+        if type(getgenv().Settings) == "table" then
+            getgenv().Settings[flagName] = val
+        end
+        return ok
+    end
+    return false
+end
+
+local function triggerBananaButton(flagName)
+    local opts = getgenv().Options
+    local opt = type(opts) == "table" and opts[flagName] or nil
+    if type(opt) == "table" and type(opt.callback) == "function" then
+        return pcall(opt.callback)
+    end
+    return false
+end
+
+local function stopBananaTween()
+    triggerBananaButton("Stop Tween")
+end
+
+-- ============================================================================
+-- 5. AUTHORITATIVE INVENTORY, STASH & 9-STYLE MELEE MASTERY VERIFICATION
+-- ============================================================================
+local FIGHTING_STYLES = {
+    { id = "Black Leg",       display = "Dark Step",       shopFlag = "Black Leg",       aliases = { "Black Leg", "Dark Step" },             v1 = true  },
+    { id = "Electro",         display = "Electric",        shopFlag = "Electro",         aliases = { "Electro", "Electric" },                v1 = true  },
+    { id = "Fishman Karate",  display = "Water Kung Fu",   shopFlag = "Fishman Karate",  aliases = { "Fishman Karate", "Water Kung Fu" },    v1 = true  },
+    { id = "Dragon Claw",     display = "Dragon Breath",   shopFlag = "Dragon Breath",   aliases = { "Dragon Claw", "Dragon Breath" },       v1 = true  },
+    { id = "Superhuman",      display = "Superhuman",      shopFlag = "SuperHuman",      aliases = { "Superhuman" },                         v1 = false },
+    { id = "Death Step",      display = "Death Step",      shopFlag = "Death Step",      aliases = { "Death Step" },                         v1 = false },
+    { id = "Sharkman Karate", display = "Sharkman Karate", shopFlag = "Sharkman Karate", aliases = { "Sharkman Karate" },                    v1 = false },
+    { id = "Electric Claw",   display = "Electric Claw",   shopFlag = "Electric Claw",   aliases = { "Electric Claw" },                      v1 = false },
+    { id = "Dragon Talon",    display = "Dragon Talon",    shopFlag = "Dragon Talon",    aliases = { "Dragon Talon" },                       v1 = false },
+}
+
+local STYLE_ALIAS_TO_CANONICAL = {}
+for _, st in ipairs(FIGHTING_STYLES) do
+    for _, al in ipairs(st.aliases) do
+        STYLE_ALIAS_TO_CANONICAL[al] = st.id
+    end
+end
+STYLE_ALIAS_TO_CANONICAL["Godhuman"] = "Godhuman"
+
+local ItemReplicationSvc = nil
+local ItemIdToMeta = nil
+
+local function initItemReplicationMap()
+    if ItemReplicationSvc and ItemIdToMeta then return true end
+    local okIRS, irs = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("ItemReplicationService")
+        return mod and require(mod) or nil
+    end)
+    local okCfg, cfg = pcall(function()
+        local ic = ReplicatedStorage:FindFirstChild("ItemConfig")
+        local data = ic and ic:FindFirstChild("Data")
+        local inv = data and data:FindFirstChild("Inventory")
+        return inv and require(inv) or nil
+    end)
+    if okIRS and type(irs) == "table" and type(irs.GetItems) == "function" and okCfg and type(cfg) == "table" then
+        local map = {}
+        for k, v in pairs(cfg) do
+            if type(v) == "table" and type(v.Id) == "string" then
+                local raw = string.gsub(v.Id, "^%-%-%s*", "")
+                local nm, cat, numStr = string.match(raw, "^(.-)%s*%[([^%]]+)%-(%d+)%]$")
+                local itemId = tonumber(numStr) or tonumber(k)
+                if itemId and nm and nm ~= "" then
+                    map[itemId] = { Name = nm, Category = cat or "Unknown" }
+                end
+            end
+        end
+        ItemReplicationSvc = irs
+        ItemIdToMeta = map
+        return true
+    end
+    return false
+end
+
+local function computeMaxGrindLevel()
+    local maxReq = 0
+    pcall(function()
+        local qMod = ReplicatedStorage:FindFirstChild("Quests")
+        if qMod and qMod:IsA("ModuleScript") then
+            local quests = require(qMod)
+            if type(quests) == "table" then
+                for _, qGroup in pairs(quests) do
+                    if type(qGroup) == "table" then
+                        for _, q in pairs(qGroup) do
+                            if type(q) == "table" and tonumber(q.LevelReq) and tonumber(q.LevelReq) > maxReq then
+                                maxReq = tonumber(q.LevelReq)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if maxReq >= 2000 then
+        return maxReq + 100 -- e.g. SubmergedQuest3 (2700) -> 2800 regular grind cap
+    end
+    return 2800
+end
+
+local MAX_GRIND_LEVEL = computeMaxGrindLevel()
+
+local function scanLiveVolatileTools()
+    local foundMap = {}
+    local list = {}
+    for _, container in ipairs({ lp:FindFirstChild("Backpack"), lp.Character }) do
+        if container then
+            for _, inst in ipairs(container:GetChildren()) do
+                if VOLATILE_LOOKUP[inst.Name] and not foundMap[inst.Name] then
+                    foundMap[inst.Name] = true
+                    table.insert(list, inst.Name)
+                end
+            end
+        end
+    end
+    table.sort(list)
+    return list, foundMap
+end
+
+local function readAuthoritativeSnapshot()
+    local snap = {
+        Items = {},     -- [Name] = { Owned = bool, Count = number, Mastery = number }
+        Melees = {},    -- [CanonicalId] = { Owned = bool, Mastery = number, Equipped = bool }
+        EquippedMelee = nil,
+        EquippedMeleeMastery = 0,
+        VolatileList = {},
+    }
+
+    local function recordItem(name, owned, count, mastery)
+        if not name or name == "" then return end
+        local cur = snap.Items[name]
+        if not cur then
+            cur = { Owned = false, Count = 0, Mastery = 0 }
+            snap.Items[name] = cur
+        end
+        if owned then
+            cur.Owned = true
+            cur.Count = math.max(cur.Count, tonumber(count) or 1)
+        end
+        if tonumber(mastery) then
+            cur.Mastery = math.max(cur.Mastery, tonumber(mastery))
+        end
     end
 
+    -- 1) Primary v30+ Replication Service (NO cache, strict IsOwned / IsEquipped gate)
+    if initItemReplicationMap() then
+        local okGet, rawList = pcall(function() return ItemReplicationSvc:GetItems() end)
+        if okGet and type(rawList) == "table" then
+            local byId = {}
+            for _, rec in pairs(rawList) do
+                if type(rec) == "table" and rec.ItemId and rec.Key then
+                    local slot = byId[rec.ItemId]
+                    if not slot then
+                        slot = {}
+                        byId[rec.ItemId] = slot
+                    end
+                    slot[rec.Key] = rec.Value
+                end
+            end
+            for itemId, props in pairs(byId) do
+                local meta = ItemIdToMeta[itemId]
+                if meta then
+                    local isOwned = (props.IsOwned == true) or (props.IsEquipped == true)
+                    local qty = tonumber(props.Quantity) or (isOwned and 1 or 0)
+                    local mas = tonumber(props.Mastery) or 0
+                    if meta.Category == "Material" then
+                        if isOwned and qty > 0 then
+                            recordItem(meta.Name, true, qty, 0)
+                        end
+                    else
+                        if isOwned then
+                            recordItem(meta.Name, true, math.max(qty, 1), mas)
+                        end
+                    end
+                    local canon = STYLE_ALIAS_TO_CANONICAL[meta.Name]
+                    if canon and isOwned then
+                        local mEntry = snap.Melees[canon] or { Owned = false, Mastery = 0, Equipped = false }
+                        mEntry.Owned = true
+                        mEntry.Mastery = math.max(mEntry.Mastery, mas)
+                        if props.IsEquipped == true then mEntry.Equipped = true end
+                        snap.Melees[canon] = mEntry
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2) Authoritative Server Craft Stash Cross-Verification (RF/GetCraftPlayerData -> EtcItems)
+    pcall(function()
+        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        local rf = net and net:FindFirstChild("RF/GetCraftPlayerData")
+        if rf and rf:IsA("RemoteFunction") then
+            local okC, craftData = pcall(function() return rf:InvokeServer() end)
+            if okC and type(craftData) == "table" and type(craftData.EtcItems) == "table" then
+                -- Mirror Fractal & Bones strictly match server Stash count (0 = Missing!)
+                for _, matName in ipairs({ "Mirror Fractal", "Bones", "Fish Tail", "Magma Ore", "Mystic Droplet", "Dragon Scale", "Conjured Cocoa", "Dark Fragment", "Alucard Fragment" }) do
+                    local serverCnt = tonumber(craftData.EtcItems[matName]) or 0
+                    if serverCnt > 0 then
+                        snap.Items[matName] = { Owned = true, Count = serverCnt, Mastery = 0 }
+                    else
+                        snap.Items[matName] = { Owned = false, Count = 0, Mastery = 0 }
+                    end
+                end
+            end
+        end
+    end)
+
+    -- 3) Legacy getInventory fallback (if non-nil on older Sea 1/2 servers) & getInventoryWeapons
     local okWep, weps = pcall(function() return CommF:InvokeServer("getInventoryWeapons") end)
     if okWep and type(weps) == "table" then
-        for _, item in ipairs(weps) do
-            if type(item) == "table" and item.Name then
-                owned[item.Name] = tonumber(item.Count) or 1
+        for _, it in ipairs(weps) do
+            if type(it) == "table" and type(it.Name) == "string" then
+                recordItem(it.Name, true, tonumber(it.Count) or 1, tonumber(it.Mastery) or 0)
             end
         end
     end
 
     local okInv, inv = pcall(function() return CommF:InvokeServer("getInventory") end)
     if okInv and type(inv) == "table" then
-        for _, item in ipairs(inv) do
-            if type(item) == "table" and item.Name then
-                owned[item.Name] = tonumber(item.Count) or 1
-            end
-        end
-    else
-        local pg = lp:FindFirstChild("PlayerGui")
-        if pg then
-            for _, obj in ipairs(pg:GetDescendants()) do
-                if TRACKED_ITEMS[obj.Name] then
-                    local cnt = 1
-                    for _, ch in ipairs(obj:GetDescendants()) do
-                        if ch:IsA("TextLabel") and tonumber(ch.Text) then
-                            cnt = tonumber(ch.Text)
-                            break
-                        end
-                    end
-                    owned[obj.Name] = math.max(owned[obj.Name] or 0, cnt)
+        for _, it in ipairs(inv) do
+            if type(it) == "table" and type(it.Name) == "string" then
+                local cnt = tonumber(it.Count) or 1
+                if cnt > 0 then
+                    recordItem(it.Name, true, cnt, tonumber(it.Mastery) or 0)
                 end
             end
         end
     end
 
-    for _, container in ipairs({lp:FindFirstChild("Backpack"), lp.Character}) do
+    -- 4) Live Backpack & Character Tools (real-time equipped Mastery + Volatile Items)
+    local volList, volMap = scanLiveVolatileTools()
+    for itemName, _ in pairs(snap.Items) do
+        if VOLATILE_LOOKUP[itemName] and snap.Items[itemName].Owned and snap.Items[itemName].Count > 0 and not volMap[itemName] then
+            volMap[itemName] = true
+            table.insert(volList, itemName)
+        end
+    end
+    table.sort(volList)
+    snap.VolatileList = volList
+
+    for _, container in ipairs({ lp:FindFirstChild("Backpack"), lp.Character }) do
         if container then
             for _, tool in ipairs(container:GetChildren()) do
-                owned[tool.Name] = math.max(owned[tool.Name] or 0, 1)
+                if tool:IsA("Tool") then
+                    local lvlObj = tool:FindFirstChild("Level")
+                    local liveMas = lvlObj and tonumber(lvlObj.Value) or 0
+                    recordItem(tool.Name, true, 1, liveMas)
+
+                    local canon = STYLE_ALIAS_TO_CANONICAL[tool.Name]
+                    if tool.ToolTip == "Melee" or canon then
+                        local key = canon or tool.Name
+                        local mEntry = snap.Melees[key] or { Owned = false, Mastery = 0, Equipped = false }
+                        mEntry.Owned = true
+                        mEntry.Mastery = math.max(mEntry.Mastery, liveMas)
+                        mEntry.Equipped = true
+                        snap.Melees[key] = mEntry
+
+                        snap.EquippedMelee = tool.Name
+                        snap.EquippedMeleeMastery = liveMas
+                    end
+                end
             end
         end
     end
 
-    if (owned["Mirror Fractal"] or 0) == 0 and getgc then
-        pcall(function()
-            for _, t in ipairs(getgc(true)) do
-                if type(t) == "table" then
-                    local mv = rawget(t, "Mirror Fractal")
-                    if type(mv) == "number" and mv > 0 then
-                        owned["Mirror Fractal"] = mv
-                        break
-                    elseif mv == true then
-                        owned["Mirror Fractal"] = 1
-                    end
-                end
-            end
-        end)
-    end
+    return snap
+end
 
-    cachedOwned = owned
-    return owned
+-- ============================================================================
+-- 6. SEA HELPERS, SAFE GUARD & EXCLUSIVE MODE SWITCHER SetFarmMode(mode)
+-- ============================================================================
+local function isSea1()
+    return game.PlaceId == 2753915549 or game.PlaceId == 85211729168715
 end
 
 local function isSea2()
@@ -308,74 +740,12 @@ local function isSea3()
     return game.PlaceId == 7449423635 or game.PlaceId == 100117331123089
 end
 
-local function findBoss(bossName)
-    local enemies = workspace:FindFirstChild("Enemies")
-    if enemies and enemies:FindFirstChild(bossName) then
-        return enemies:FindFirstChild(bossName)
-    end
-    return ReplicatedStorage:FindFirstChild(bossName)
-end
-
-local function findMirage()
-    local wo = workspace:FindFirstChild("_WorldOrigin")
-    local locs = wo and wo:FindFirstChild("Locations")
-    if locs and locs:FindFirstChild("Mirage Island") then
-        return locs:FindFirstChild("Mirage Island")
-    end
-    local map = workspace:FindFirstChild("Map")
-    return map and (map:FindFirstChild("MysticIsland") or map:FindFirstChild("Mirage Island"))
-end
-
-local function tweenTo(targetCF, speed)
-    local char = lp.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    local dist = (hrp.Position - targetCF.Position).Magnitude
-    if dist < 15 then
-        hrp.CFrame = targetCF
-        return
-    end
-    local bv = Instance.new("BodyVelocity")
-    bv.Name = "_KaitunBV"
-    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-    bv.Velocity = Vector3.zero
-    bv.Parent = hrp
-    local tw = TweenService:Create(
-        hrp,
-        TweenInfo.new(dist / (speed or 320), Enum.EasingStyle.Linear),
-        { CFrame = targetCF }
-    )
-    tw:Play()
-    tw.Completed:Wait()
-    if bv and bv.Parent then bv:Destroy() end
-end
-
-local function hopServer()
-    local sb = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-    local ok, body = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100")
-    end)
-    if not ok or type(body) ~= "string" then return end
-    local okDec, decoded = pcall(function() return HttpService:JSONDecode(body) end)
-    if not okDec or type(decoded) ~= "table" then return end
-    local list = {}
-    for _, s in ipairs(decoded.data or {}) do
-        if s.id ~= game.JobId and (s.playing or 0) < (s.maxPlayers or 12) - 1 then
-            table.insert(list, s.id)
-        end
-    end
-    if #list > 0 then
-        local targetId = list[math.random(1, #list)]
-        if sb and sb:IsA("RemoteFunction") then
-            pcall(function() sb:InvokeServer("teleport", targetId) end)
-        end
-        pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, targetId, lp) end)
-    end
-end
-
--- Shared runtime snapshot
 local Runtime = {
     Level = 1,
+    MaxGrindLevel = MAX_GRIND_LEVEL,
+    Beli = 0,
+    Fragments = 0,
+    Bones = 0,
     Race = "Unknown",
     IsV3 = false,
     PulledLever = false,
@@ -383,298 +753,851 @@ local Runtime = {
     MirrorCount = 0,
     HasValk = false,
     HasGodhuman = false,
-    ActiveTask = "Starting...",
-    BananaMission = "",
-    MirageSeenAt = nil,
+    GodhumanMastery = 0,
+    StylesReadyCount = 0,
+    FocusMeleeName = "Melee",
+    FocusMeleeMastery = 0,
+    NextIncompleteStyle = nil,
+    HasSkullGuitar = false,
+    SkullMastery = 0,
+    HasCDK = false,
+    CDKMastery = 0,
+    HasSpikeyTrident = false,
+    HasHallowScythe = false,
+    HasKabucha = false,
+    VolatileItems = {},
+    HopAlertMessage = "",
+    CurrentMode = "INIT",
+    BaseKaitunActive = false,
+    ModeReason = "Bootstrapping",
+    LastStyleSwitchAt = 0,
 }
 
--- Live Status & Priority Automation Loop
+local modeSwitchLock = false
+
+local function enforceVolatileSafeGuard()
+    local volList = scanLiveVolatileTools()
+    if #Runtime.VolatileItems > #volList then
+        volList = Runtime.VolatileItems
+    else
+        Runtime.VolatileItems = volList
+    end
+    local hasVolatile = (#volList > 0)
+    if hasVolatile then
+        getgenv().AUTO_REEXEC_KAITUN = getgenv().KaitunState.AutoExecute
+        if isBananaOptionsReady() then
+            for _, hopFlag in ipairs(BANANA_HOP_TOGGLES) do
+                setBananaToggle(hopFlag, false)
+            end
+            setBananaToggle("Tween Safe if have Items", true)
+        end
+    end
+    return hasVolatile, volList
+end
+
+local function canProceedWithServerChange(actionName)
+    local hasVolatile, volList = enforceVolatileSafeGuard()
+    if hasVolatile then
+        local names = table.concat(volList, ", ")
+        Runtime.HopAlertMessage = string.format("HOLD %s (Volatile: %s)", tostring(actionName), names)
+        warn("[KaitunLevel][SAFE GUARD] Blocked " .. tostring(actionName) .. " — holding volatile items: " .. names)
+        return false
+    end
+    Runtime.HopAlertMessage = ""
+    return true
+end
+
+local function applyKaitunProgressionFlags()
+    local st = getgenv().KaitunState
+    local hasVolatile = (#Runtime.VolatileItems > 0)
+
+    setBananaToggle("Auto Stats", true)
+    setBananaToggle("Auto New World", isSea1())
+    setBananaToggle("Auto Third World", isSea2())
+    setBananaToggle("Auto Store Fruit", true)
+    setBananaToggle("Buy Blox Fruit Sniper Shop", st.AutoBuyFruits == true)
+
+    local wantRace = (st.AutoRaceV3 == true) and (not Runtime.IsV3) and (isSea2() or isSea3())
+    setBananaToggle("Auto Upgrade Race V2-V3", wantRace)
+
+    local wantIndra = (st.AutoRipIndra == true) and isSea3()
+    setBananaToggle("Auto Summon Rip Indra", wantIndra)
+    setBananaToggle("Attack Rip Indra", wantIndra)
+    setBananaToggle("Auto Touch Pad Haki", wantIndra)
+
+    local wantDough = (st.AutoDoughKing == true) and isSea3() and (Runtime.V4Stage >= 1) and (Runtime.MirrorCount == 0)
+    setBananaToggle("Summon Dough King", wantDough)
+    setBananaToggle("Attack Dough King", wantDough)
+
+    local wantMirage = (st.AutoMirageLever == true) and isSea3() and (not Runtime.PulledLever) and (Runtime.V4Stage >= 2) and (Runtime.MirrorCount > 0)
+    setBananaToggle("Auto Find Mirage", wantMirage)
+    setBananaToggle("Auto Pull Lever", wantMirage)
+    setBananaToggle("Auto Turn On V3 Near Door", (st.AutoMirageLever == true) and isSea3() and (not Runtime.PulledLever))
+
+    local wantCDK = (st.AutoItems == true) and isSea3() and (not Runtime.HasCDK) and (Runtime.Level >= 2200)
+    local wantSG  = (st.AutoItems == true) and isSea3() and (not Runtime.HasSkullGuitar) and (Runtime.Level >= 2300)
+    setBananaToggle("Auto CDK", wantCDK)
+    setBananaToggle("Auto Soul Guitar", wantSG)
+
+    if hasVolatile then
+        for _, hopFlag in ipairs(BANANA_HOP_TOGGLES) do
+            setBananaToggle(hopFlag, false)
+        end
+    end
+end
+
+local function SetFarmMode(targetMode, reason)
+    if not isBananaOptionsReady() then
+        return false
+    end
+    if modeSwitchLock then
+        return false
+    end
+
+    -- Gentle drift correction if already in targetMode
+    if Runtime.CurrentMode == targetMode then
+        Runtime.ModeReason = reason or Runtime.ModeReason
+        enforceVolatileSafeGuard()
+        if targetMode == "OFF" then
+            if getBananaSetting("Start Farm") == true then
+                setBananaToggle("Start Farm", false)
+                stopBananaTween()
+            end
+        elseif targetMode == "AuraFarm" then
+            if getBananaSetting("Select Method Farm") ~= "Aura Farm" then
+                setBananaValue("Select Method Farm", "Aura Farm")
+            end
+            if tonumber(getBananaSetting("Distance Farm Aura")) ~= 300 then
+                setBananaValue("Distance Farm Aura", 300)
+            end
+            if getBananaSetting("Select Weapon") ~= "Melee" then
+                setBananaValue("Select Weapon", "Melee")
+            end
+            if getBananaSetting("Start Farm") ~= true then
+                setBananaToggle("Start Farm", true)
+            end
+        elseif targetMode == "AutoBone" then
+            if getBananaSetting("Select Method Farm") ~= "Farm Bones" then
+                setBananaValue("Select Method Farm", "Farm Bones")
+            end
+            if getBananaSetting("Auto Quest [Katakuri/Bone/Tyrant]") ~= true then
+                setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", true)
+            end
+            if getBananaSetting("Start Farm") ~= true then
+                setBananaToggle("Start Farm", true)
+            end
+        elseif targetMode == "AutoKatakuri" then
+            if getBananaSetting("Select Method Farm") ~= "Farm Katakuri" then
+                setBananaValue("Select Method Farm", "Farm Katakuri")
+            end
+            if getBananaSetting("Auto Quest [Katakuri/Bone/Tyrant]") ~= true then
+                setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", true)
+            end
+            if getBananaSetting("Start Farm") ~= true then
+                setBananaToggle("Start Farm", true)
+            end
+        elseif targetMode == "Kaitun" then
+            applyKaitunProgressionFlags()
+            local shouldLevelFarm = (getgenv().KaitunState.IdleFarmLevel == true) and (Runtime.Level < Runtime.MaxGrindLevel)
+            if getBananaSetting("Select Method Farm") ~= "Level Farm" then
+                setBananaValue("Select Method Farm", "Level Farm")
+            end
+            if getBananaSetting("Start Farm") ~= shouldLevelFarm then
+                setBananaToggle("Start Farm", shouldLevelFarm)
+            end
+        end
+        return true
+    end
+
+    modeSwitchLock = true
+    local okSwitch, errSwitch = pcall(function()
+        -- STEP 1: HARD DISABLE PREVIOUS MODE FIRST
+        for _, flag in ipairs(MODE_SHUTDOWN_TOGGLES) do
+            setBananaToggle(flag, false)
+        end
+        stopBananaTween()
+
+        -- STEP 2: MANDATORY MUTUAL EXCLUSION SETTLE DELAY (0.5s - 1.0s)
+        task.wait(0.8)
+
+        enforceVolatileSafeGuard()
+
+        if targetMode == "OFF" or not getgenv().KaitunState.EnableKaitun then
+            Runtime.BaseKaitunActive = false
+            Runtime.CurrentMode = "OFF"
+            Runtime.ModeReason = reason or "Master Switch OFF"
+            stopBananaTween()
+            return
+        end
+
+        -- Common headless combat baseline
+        setBananaValue("Select Weapon", "Melee")
+        setBananaToggle("Auto Turn On Buso", true)
+        setBananaToggle("Bring Mob", true)
+        setBananaToggle("Attack No Animation ", true)
+        setBananaToggle("Boost Fps", true)
+        setBananaToggle("Remove Notifications", true)
+        setBananaToggle("Tween Safe if have Items", (getgenv().KaitunState.SafeZoneChalice == true) or (#Runtime.VolatileItems > 0))
+
+        -- STEP 3: SET NEW MODE PARAMETERS -> STEP 4: ENABLE MAIN TOGGLE
+        if targetMode == "AuraFarm" then
+            Runtime.BaseKaitunActive = false
+            setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", false)
+            setBananaValue("Distance Farm Aura", 300)
+            setBananaValue("Select Method Farm", "Aura Farm")
+            task.wait(0.15)
+            setBananaToggle("Start Farm", true)
+
+        elseif targetMode == "AutoBone" then
+            Runtime.BaseKaitunActive = false
+            setBananaValue("Select Method Farm", "Farm Bones")
+            setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", true)
+            setBananaToggle("Auto Trade Bone", true)
+            task.wait(0.15)
+            setBananaToggle("Start Farm", true)
+
+        elseif targetMode == "AutoKatakuri" then
+            Runtime.BaseKaitunActive = false
+            setBananaValue("Select Method Farm", "Farm Katakuri")
+            setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", true)
+            setBananaToggle("Ignore Summon and Attack Katakuri", false)
+            setBananaToggle("Summon Dough King", getgenv().KaitunState.AutoDoughKing == true)
+            setBananaToggle("Attack Dough King", true)
+            task.wait(0.15)
+            setBananaToggle("Start Farm", true)
+
+        elseif targetMode == "Kaitun" then
+            Runtime.BaseKaitunActive = true
+            setBananaValue("Select Method Farm", "Level Farm")
+            setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", false)
+            applyKaitunProgressionFlags()
+            task.wait(0.15)
+            local shouldLevelFarm = (getgenv().KaitunState.IdleFarmLevel == true) and (Runtime.Level < Runtime.MaxGrindLevel)
+            setBananaToggle("Start Farm", shouldLevelFarm)
+        end
+
+        Runtime.CurrentMode = targetMode
+        Runtime.ModeReason = reason or targetMode
+    end)
+
+    if not okSwitch then
+        warn("[KaitunLevel] SetFarmMode error:", tostring(errSwitch))
+    end
+    modeSwitchLock = false
+    return okSwitch
+end
+
+getgenv().SetFarmMode = SetFarmMode
+
+-- ============================================================================
+-- 7. MANUAL TAB CONTROLS (ALL ENGLISH • ENABLE KAITUN #1 • DISABLE RENDERING ON)
+-- ============================================================================
+local tForceAura, tForceBone, tForceKata
+
+-- #1 TOP OF MANUAL TAB: Master Enable Kaitun (Always ON at startup; forces hard stop when OFF)
+ui:AddManualToggle(
+    "Enable Kaitun (Master Switch)",
+    "Always ON at startup. Turn OFF to immediately halt all Banana farming & movement.",
+    getgenv().KaitunState.EnableKaitun,
+    function(v)
+        getgenv().KaitunState.EnableKaitun = v
+        if not v then
+            SetFarmMode("OFF", "Manual Master Switch OFF")
+        end
+    end
+)
+
+-- #2 Always-On Disable Rendering (Black Screen)
+ui:AddManualToggle(
+    "Disable Rendering (Black Screen)",
+    "Always ON by default. Disables 3D GPU rendering with 'Kaitun Lizzarx' overlay.",
+    getgenv().KaitunState.DisableRendering,
+    function(v)
+        getgenv().KaitunState.DisableRendering = v
+        applyDisableRendering(v)
+    end
+)
+
+-- #3 Automatic Sea 3 Mastery & Mode Router
+ui:AddManualToggle(
+    "Auto Mastery & Mode Router (Sea 3)",
+    "Missing Godhuman: Lv < Max -> Aura Farm (300) | Lv == Max -> AutoKatakuri / AutoBone.",
+    getgenv().KaitunState.AutoMasteryRouter,
+    function(v)
+        getgenv().KaitunState.AutoMasteryRouter = v
+    end
+)
+
+-- #4 Manual Mode Overrides (Mutually Exclusive)
+tForceAura = ui:AddManualToggle(
+    "Force Aura Farm (Radius 300)",
+    "Lock Select Method Farm = 'Aura Farm' (Distance: 300) and turn Base Kaitun OFF.",
+    getgenv().KaitunState.ForceAuraFarm,
+    function(v)
+        getgenv().KaitunState.ForceAuraFarm = v
+        if v then
+            getgenv().KaitunState.ForceAutoBone = false
+            getgenv().KaitunState.ForceAutoKatakuri = false
+            if tForceBone then tForceBone:Set(false, true) end
+            if tForceKata then tForceKata:Set(false, true) end
+            if getgenv().KaitunState.EnableKaitun then
+                SetFarmMode("AuraFarm", "Manual Force Aura Farm")
+            end
+        end
+    end
+)
+
+tForceBone = ui:AddManualToggle(
+    "Force AutoBone (Haunted Castle)",
+    "Lock Select Method Farm = 'Farm Bones' + Auto Quest + Auto Trade Bone (Base Kaitun OFF).",
+    getgenv().KaitunState.ForceAutoBone,
+    function(v)
+        getgenv().KaitunState.ForceAutoBone = v
+        if v then
+            getgenv().KaitunState.ForceAuraFarm = false
+            getgenv().KaitunState.ForceAutoKatakuri = false
+            if tForceAura then tForceAura:Set(false, true) end
+            if tForceKata then tForceKata:Set(false, true) end
+            if getgenv().KaitunState.EnableKaitun then
+                SetFarmMode("AutoBone", "Manual Force AutoBone")
+            end
+        end
+    end
+)
+
+tForceKata = ui:AddManualToggle(
+    "Force AutoKatakuri (Cake Prince / Dough King)",
+    "Lock Select Method Farm = 'Farm Katakuri' + Auto Quest + Dough King (Base Kaitun OFF).",
+    getgenv().KaitunState.ForceAutoKatakuri,
+    function(v)
+        getgenv().KaitunState.ForceAutoKatakuri = v
+        if v then
+            getgenv().KaitunState.ForceAuraFarm = false
+            getgenv().KaitunState.ForceAutoBone = false
+            if tForceAura then tForceAura:Set(false, true) end
+            if tForceBone then tForceBone:Set(false, true) end
+            if getgenv().KaitunState.EnableKaitun then
+                SetFarmMode("AutoKatakuri", "Manual Force AutoKatakuri")
+            end
+        end
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Godhuman & Style Rotation",
+    "Rotates incomplete Melee styles (< 400 Mastery) and unlocks Godhuman when ready.",
+    getgenv().KaitunState.AutoGodhuman,
+    function(v)
+        getgenv().KaitunState.AutoGodhuman = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto rip_indra (Priority #1)",
+    "Enables Auto Summon Rip Indra, Auto Touch Pad Haki & Attack Rip Indra in Kaitun mode.",
+    getgenv().KaitunState.AutoRipIndra,
+    function(v)
+        getgenv().KaitunState.AutoRipIndra = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Dough King (If Missing Mirror)",
+    "Enables Summon & Attack Dough King when rip_indra Stage >= 1 and Mirror Fractal == 0.",
+    getgenv().KaitunState.AutoDoughKing,
+    function(v)
+        getgenv().KaitunState.AutoDoughKing = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Mirage & Pull Lever",
+    "Enables Auto Find Mirage, Auto Pull Lever & Auto Turn On V3 Near Door when eligible.",
+    getgenv().KaitunState.AutoMirageLever,
+    function(v)
+        getgenv().KaitunState.AutoMirageLever = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Race V2 / V3",
+    "Enables Banana Auto Upgrade Race V2-V3 (Alchemist & Wenlocktoad).",
+    getgenv().KaitunState.AutoRaceV3,
+    function(v)
+        getgenv().KaitunState.AutoRaceV3 = v
+    end
+)
+
+ui:AddManualToggle(
+    "Volatile Item SafeZone & Hop Guard",
+    "Holds all server hops and enables Tween Safe when holding Chalice, Keys, Flowers, or Fist.",
+    getgenv().KaitunState.SafeZoneChalice,
+    function(v)
+        getgenv().KaitunState.SafeZoneChalice = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto CDK & Skull Guitar (Kaitun Mode)",
+    "Enables Auto CDK (Lv 2200+) and Auto Soul Guitar (Lv 2300+) in Kaitun mode.",
+    getgenv().KaitunState.AutoItems,
+    function(v)
+        getgenv().KaitunState.AutoItems = v
+    end
+)
+
+ui:AddManualToggle(
+    "Base Kaitun Level Farm (When Idle)",
+    "Allows 'Level Farm' in Kaitun mode while Level < Max Grind Cap.",
+    getgenv().KaitunState.IdleFarmLevel,
+    function(v)
+        getgenv().KaitunState.IdleFarmLevel = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Buy Fruit Sniper",
+    "Enables Banana Fruit Sniper Shop & Auto Store Fruit.",
+    getgenv().KaitunState.AutoBuyFruits,
+    function(v)
+        getgenv().KaitunState.AutoBuyFruits = v
+    end
+)
+
+ui:AddManualToggle(
+    "Auto Execute on Teleport",
+    "Re-executes Kaitun Level automatically across sea travels & server hops.",
+    getgenv().KaitunState.AutoExecute,
+    function(v)
+        getgenv().KaitunState.AutoExecute = v
+        getgenv().AUTO_REEXEC_KAITUN = v
+    end
+)
+
+ui:AddManualToggle(
+    "Discord Webhook (Every 5 Minutes)",
+    "Posts live Kaitun Level status & active mode summary to Discord.",
+    getgenv().KaitunState.WebhookEnabled,
+    function(v)
+        getgenv().KaitunState.WebhookEnabled = v
+    end
+)
+
+ui:AddManualToggle(
+    "Island & Event Tracker ESP",
+    "Displays live distance & Mirage Day/Night ETA markers in Sea 2 & Sea 3.",
+    getgenv().KaitunState.Tracker,
+    function(v)
+        getgenv().KaitunState.Tracker = v
+    end
+)
+
+ui:AddInputAction("Join JobId", "Paste target JobId here...", "Join", function(jobId)
+    local clean = string.gsub(tostring(jobId or ""), "%s+", "")
+    if clean == "" then return end
+    if not canProceedWithServerChange("Join JobId") then
+        return
+    end
+    if isBananaOptionsReady() then
+        setBananaValue("Input JobId Normal And JobId BananaCat", clean)
+        task.wait(0.1)
+        triggerBananaButton("Join JobId")
+    end
+end)
+
+-- ============================================================================
+-- 8. FORMATTING HELPERS & EXCLUSIVE CORE STATUS RENDERER
+-- ============================================================================
+local function formatCompactNumber(n)
+    local num = tonumber(n) or 0
+    if num >= 1e9 then
+        return string.format("%.2fB", num / 1e9)
+    elseif num >= 1e6 then
+        return string.format("%.2fM", num / 1e6)
+    elseif num >= 1e3 then
+        return string.format("%.1fK", num / 1e3)
+    end
+    return tostring(math.floor(num))
+end
+
+local function renderExclusiveCoreStatus()
+    local st = getgenv().KaitunState
+    local hasVolatile = (#Runtime.VolatileItems > 0)
+
+    local goalPart
+    if not Runtime.HasGodhuman then
+        goalPart = string.format(
+            "Godhuman (%s %d/400 • %d/9)",
+            tostring(Runtime.FocusMeleeName),
+            tonumber(Runtime.FocusMeleeMastery) or 0,
+            tonumber(Runtime.StylesReadyCount) or 0
+        )
+    elseif isSea3() and not Runtime.PulledLever then
+        if Runtime.V4Stage == 0 then
+            goalPart = "Pull Lever (Need rip_indra Stage 1+)"
+        elseif Runtime.MirrorCount == 0 then
+            goalPart = "Pull Lever (Need Mirror Fractal x0)"
+        else
+            goalPart = string.format("Pull Lever (Mirage Ready • Stage %d)", Runtime.V4Stage)
+        end
+    else
+        goalPart = string.format(
+            "Lv. %d/%d (GH Mas %d)",
+            Runtime.Level,
+            Runtime.MaxGrindLevel,
+            Runtime.GodhumanMastery
+        )
+    end
+
+    local modePart
+    local mode = Runtime.CurrentMode
+    if not st.EnableKaitun or mode == "OFF" then
+        modePart = "STOPPED (Master OFF)"
+    elseif mode == "AuraFarm" then
+        local dist = tonumber(getBananaSetting("Distance Farm Aura")) or 300
+        modePart = string.format("Aura Farm (Distance: %d)", dist)
+    elseif mode == "AutoBone" then
+        modePart = string.format("AutoBone (Bones: %d)", Runtime.Bones)
+    elseif mode == "AutoKatakuri" then
+        modePart = string.format("AutoKatakuri (Mirror: x%d)", Runtime.MirrorCount)
+    elseif mode == "Kaitun" then
+        modePart = "Kaitun (Level / Progression)"
+    else
+        modePart = "Initializing..."
+    end
+
+    local baseStr = Runtime.BaseKaitunActive and "ON" or "OFF"
+    local primaryText = string.format("%s | Active: %s | Base Kaitun: %s", goalPart, modePart, baseStr)
+    local tone = "normal"
+
+    if not st.EnableKaitun or mode == "OFF" then
+        tone = "danger"
+    elseif hasVolatile or Runtime.HopAlertMessage ~= "" then
+        local volStr = hasVolatile and table.concat(Runtime.VolatileItems, ", ") or Runtime.HopAlertMessage
+        primaryText = string.format("[HOLD HOP: %s] %s", volStr, primaryText)
+        tone = "warn"
+    elseif mode == "AuraFarm" or mode == "AutoBone" or mode == "AutoKatakuri" then
+        tone = "ok"
+    end
+
+    ui:SetHeroTitle(primaryText, tone)
+
+    -- Live verified internal flags readout from getgenv().Settings
+    if not isBananaOptionsReady() then
+        ui:SetActiveFlags("Active Flags: Loading Banana Cat Hub V2 headless Options...")
+        return
+    end
+
+    local flagParts = {
+        "Start Farm=" .. (getBananaSetting("Start Farm") == true and "ON" or "OFF"),
+        string.format("Method=%q", tostring(getBananaSetting("Select Method Farm") or "None")),
+        "AuraDist=" .. tostring(getBananaSetting("Distance Farm Aura") or 300),
+        "Weapon=" .. tostring(getBananaSetting("Select Weapon") or "Melee"),
+    }
+
+    if getBananaSetting("Auto Quest [Katakuri/Bone/Tyrant]") == true then
+        table.insert(flagParts, "AutoQuest=ON")
+    end
+    if getBananaSetting("Auto Trade Bone") == true then
+        table.insert(flagParts, "TradeBone=ON")
+    end
+    if getBananaSetting("Attack Rip Indra") == true then
+        table.insert(flagParts, "RipIndra=ON")
+    end
+    if getBananaSetting("Attack Dough King") == true then
+        table.insert(flagParts, "DoughKing=ON")
+    end
+    if getBananaSetting("Auto Pull Lever") == true then
+        table.insert(flagParts, "PullLever=ON")
+    end
+    if getBananaSetting("Auto CDK") == true then
+        table.insert(flagParts, "AutoCDK=ON")
+    end
+    if getBananaSetting("Auto Soul Guitar") == true then
+        table.insert(flagParts, "AutoSG=ON")
+    end
+    if hasVolatile then
+        table.insert(flagParts, "HopGuard=HOLD")
+    end
+
+    ui:SetActiveFlags("Active Flags: " .. table.concat(flagParts, " • "))
+end
+
+-- ============================================================================
+-- 9. ROUTING ENGINE & LIVE TELEMETRY LOOP
+-- ============================================================================
+local function chooseDesiredMode()
+    local st = getgenv().KaitunState
+    if not st.EnableKaitun then
+        return "OFF", "Master Switch OFF"
+    end
+    if st.ForceAuraFarm then
+        return "AuraFarm", "Manual Force Aura Farm"
+    end
+    if st.ForceAutoBone then
+        return "AutoBone", "Manual Force AutoBone"
+    end
+    if st.ForceAutoKatakuri then
+        return "AutoKatakuri", "Manual Force AutoKatakuri"
+    end
+
+    -- Optimal Sea 3 Mastery Routing for accounts missing Godhuman
+    if isSea3() and st.AutoMasteryRouter and (not Runtime.HasGodhuman) then
+        if Runtime.Level < Runtime.MaxGrindLevel then
+            return "AuraFarm", string.format("Sea 3 Lv %d<%d + Missing Godhuman", Runtime.Level, Runtime.MaxGrindLevel)
+        else
+            if Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident) then
+                return "AutoKatakuri", "Sea 3 Max Lv + Missing Mirror/Spikey + Missing GH"
+            else
+                return "AutoBone", "Sea 3 Max Lv + Missing GH Mastery (Bones)"
+            end
+        end
+    end
+
+    return "Kaitun", "Standard Kaitun Progression"
+end
+
+local function maybeRotateFightingStyle()
+    local st = getgenv().KaitunState
+    if not st.EnableKaitun or not st.AutoGodhuman or Runtime.HasGodhuman then return end
+    if not isBananaOptionsReady() then return end
+    if (os.clock() - Runtime.LastStyleSwitchAt) < 25 then return end
+
+    -- If all 9 required styles >= 400 Mastery and currencies ready, trigger God Human unlock
+    if Runtime.StylesReadyCount >= 9 and isSea3() and Runtime.Level >= 1500 and Runtime.Beli >= 5000000 and Runtime.Fragments >= 5000 then
+        Runtime.LastStyleSwitchAt = os.clock()
+        setBananaToggle("God Human", true)
+        task.delay(1.0, function()
+            setBananaToggle("God Human", false)
+        end)
+        return
+    end
+
+    -- If currently equipped melee already hit >= 400 Mastery, rotate to next owned/available style < 400
+    if Runtime.EquippedMelee and Runtime.EquippedMeleeMastery >= 400 and Runtime.NextIncompleteStyle then
+        local targetShopFlag = Runtime.NextIncompleteStyle.shopFlag
+        if targetShopFlag then
+            Runtime.LastStyleSwitchAt = os.clock()
+            setBananaToggle(targetShopFlag, true)
+            task.delay(1.0, function()
+                setBananaToggle(targetShopFlag, false)
+            end)
+        end
+    end
+end
+
 task.spawn(function()
     while ui.ScreenGui and ui.ScreenGui.Parent do
         pcall(function()
+            -- Keep all Banana GUIs strictly hidden every cycle
+            for _, root in ipairs({ (gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui") }) do
+                if root then
+                    for _, sg in ipairs(root:GetChildren()) do
+                        inspectAndGuardGui(sg)
+                    end
+                end
+            end
+
             local data = lp:FindFirstChild("Data")
             local lvl = data and data:FindFirstChild("Level") and tonumber(data.Level.Value) or 0
             local race = data and data:FindFirstChild("Race") and tostring(data.Race.Value) or "Unknown"
             local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
-
             local frags = data and data:FindFirstChild("Fragments") and tonumber(data.Fragments.Value) or 0
 
             local okDoor, door = pcall(function() return CommF:InvokeServer("CheckTempleDoor") end)
-            local pulled = okDoor and door == true
+            local pulled = (okDoor and door == true)
 
             local okV3, v3Res = pcall(function() return CommF:InvokeServer("Wenlocktoad", "1") end)
-            local isV3 = okV3 and v3Res == -2
-
-            -- Auto Race V2 & V3 remote progression in Sea 2 (without hijacking Banana's Sea travel)
-            if getgenv().KaitunState.AutoRaceV3 and not isV3 and isSea2() and lvl >= 850 and beli >= 500000 then
-                local okAlc, alcRes = pcall(function() return CommF:InvokeServer("Alchemist", "1") end)
-                if okAlc and alcRes ~= -2 then
-                    pcall(function() CommF:InvokeServer("Alchemist", "2") end)
-                    pcall(function() CommF:InvokeServer("Alchemist", "3") end)
-                elseif beli >= 2000000 then
-                    pcall(function()
-                        if v3Res == 0 then
-                            CommF:InvokeServer("Wenlocktoad", "2")
-                        elseif v3Res == 1 or v3Res == 2 then
-                            CommF:InvokeServer("Wenlocktoad", "3")
-                        end
-                    end)
-                end
-            end
+            local isV3 = (okV3 and v3Res == -2)
 
             local okV4, stageRes = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
             local stage = (okV4 and tonumber(stageRes)) or 0
 
-            -- Auto advance Sealed King stage (0/1 -> 2) in Sea 3 whenever rip_indra is defeated
-            if getgenv().KaitunState.AutoRipIndra and isSea3() and not pulled then
-                if stage == 0 or stage == 1 then
-                    pcall(function() CommF:InvokeServer("RaceV4Progress", "Begin") end)
-                    local okRe, s2 = pcall(function() return CommF:InvokeServer("RaceV4Progress", "Check") end)
-                    if okRe and tonumber(s2) then stage = tonumber(s2) end
-                end
+            local snap = readAuthoritativeSnapshot()
+            Runtime.VolatileItems = snap.VolatileList
+            enforceVolatileSafeGuard()
+
+            local okGH, ghRemote = pcall(function() return CommF:InvokeServer("BuyGodhuman", true) end)
+            local ghEntry = snap.Melees["Godhuman"] or snap.Items["Godhuman"]
+            local hasGH = (ghEntry and ghEntry.Owned == true) or (okGH and (ghRemote == 1 or ghRemote == true))
+            local ghMas = (ghEntry and tonumber(ghEntry.Mastery)) or 0
+            if snap.EquippedMelee == "Godhuman" then
+                ghMas = math.max(ghMas, snap.EquippedMeleeMastery)
             end
 
-            -- Detect current Melee & Mastery + Auto Buy Godhuman when eligible
-            local curMelee, curMas = nil, 0
-            for _, c in ipairs({lp:FindFirstChild("Backpack"), lp.Character}) do
-                if c then
-                    for _, t in ipairs(c:GetChildren()) do
-                        if t:IsA("Tool") and t.ToolTip == "Melee" then
-                            curMelee = t.Name
-                            curMas = t:FindFirstChild("Level") and tonumber(t.Level.Value) or 0
-                            break
-                        end
+            -- Evaluate all 9 required fighting styles for Godhuman
+            local readyCount = 0
+            local v1ReadyCount = 0
+            local lowestV1Text = nil
+            local nextIncomplete = nil
+            local styleMasteries = {}
+
+            for _, stInfo in ipairs(FIGHTING_STYLES) do
+                local mData = snap.Melees[stInfo.id]
+                local mas = (mData and mData.Owned and tonumber(mData.Mastery)) or 0
+                local owned = (mData and mData.Owned == true) or false
+                styleMasteries[stInfo.id] = { Owned = owned, Mastery = mas, Display = stInfo.display }
+
+                if owned and mas >= 400 then
+                    readyCount = readyCount + 1
+                    if stInfo.v1 then
+                        v1ReadyCount = v1ReadyCount + 1
+                    end
+                else
+                    if stInfo.v1 and not lowestV1Text then
+                        lowestV1Text = string.format("%s: %d/400", stInfo.display, mas)
+                    end
+                    if not nextIncomplete and owned then
+                        nextIncomplete = { id = stInfo.id, display = stInfo.display, mastery = mas, shopFlag = stInfo.shopFlag }
                     end
                 end
-                if curMelee then break end
             end
 
-            local okGH, ghRes = pcall(function() return CommF:InvokeServer("BuyGodhuman", true) end)
-            local hasGodhuman = (okGH and (ghRes == 1 or ghRes == true)) or curMelee == "Godhuman"
-
-            if getgenv().KaitunState.AutoGodhuman and not hasGodhuman and lvl >= 1500 and beli >= 5000000 and frags >= 5000 then
-                if ghRes ~= 2 and ghRes ~= 3 then
-                    local okBuyGH, buyRes = pcall(function() return CommF:InvokeServer("BuyGodhuman") end)
-                    if okBuyGH and (buyRes == 1 or buyRes == true) then
-                        hasGodhuman = true
+            if not nextIncomplete then
+                for _, stInfo in ipairs(FIGHTING_STYLES) do
+                    local sm = styleMasteries[stInfo.id]
+                    if not sm.Owned or sm.Mastery < 400 then
+                        nextIncomplete = { id = stInfo.id, display = stInfo.display, mastery = sm.Mastery, shopFlag = stInfo.shopFlag }
+                        break
                     end
                 end
             end
 
-            local owned = getOwnedItems()
-            local mirrorCnt = owned["Mirror Fractal"] or 0
-            local hasValk = (owned["Valkyrie Helm"] or 0) > 0
+            local focusName = snap.EquippedMelee or (nextIncomplete and nextIncomplete.display) or "Melee"
+            local focusMas = snap.EquippedMelee and snap.EquippedMeleeMastery or (nextIncomplete and nextIncomplete.mastery) or 0
+            if snap.EquippedMelee and snap.EquippedMeleeMastery >= 400 and nextIncomplete then
+                focusName = nextIncomplete.display
+                focusMas = nextIncomplete.mastery
+            end
 
-            local elapsed = math.floor(os.clock() - sessionStart)
-            local mins = math.floor(elapsed / 60)
-            local secs = elapsed % 60
-            iBeli:Set(true, "Beli: $" .. tostring(beli))
-            iFrags:Set(true, "Frags: " .. tostring(frags))
-            iSession:Set(true, string.format("Session: %02d:%02d", mins, secs))
+            local mirrorItem = snap.Items["Mirror Fractal"]
+            local mirrorCnt = (mirrorItem and mirrorItem.Owned and tonumber(mirrorItem.Count)) or 0
+
+            local bonesItem = snap.Items["Bones"]
+            local bonesCnt = (bonesItem and bonesItem.Owned and tonumber(bonesItem.Count)) or 0
+
+            local valkOwned = (snap.Items["Valkyrie Helm"] and snap.Items["Valkyrie Helm"].Owned == true) or false
+            local sgItem    = snap.Items["Skull Guitar"]
+            local cdkItem   = snap.Items["Cursed Dual Katana"]
+            local spikeyOwned = (snap.Items["Spikey Trident"] and snap.Items["Spikey Trident"].Owned == true) or false
+            local hallowOwned = (snap.Items["Hallow Scythe"] and snap.Items["Hallow Scythe"].Owned == true) or false
+            local kabuchaOwned = (snap.Items["Kabucha"] and snap.Items["Kabucha"].Owned == true) or false
 
             Runtime.Level = lvl
+            Runtime.Beli = beli
+            Runtime.Fragments = frags
+            Runtime.Bones = bonesCnt
             Runtime.Race = race
             Runtime.IsV3 = isV3
             Runtime.PulledLever = pulled
             Runtime.V4Stage = stage
             Runtime.MirrorCount = mirrorCnt
-            Runtime.HasValk = hasValk
-            Runtime.HasGodhuman = hasGodhuman
+            Runtime.HasValk = valkOwned
+            Runtime.HasGodhuman = hasGH
+            Runtime.GodhumanMastery = ghMas
+            Runtime.StylesReadyCount = hasGH and 9 or readyCount
+            Runtime.EquippedMelee = snap.EquippedMelee
+            Runtime.EquippedMeleeMastery = snap.EquippedMeleeMastery
+            Runtime.FocusMeleeName = focusName
+            Runtime.FocusMeleeMastery = focusMas
+            Runtime.NextIncompleteStyle = nextIncomplete
+            Runtime.HasSkullGuitar = (sgItem and sgItem.Owned == true) or false
+            Runtime.SkullMastery = (sgItem and tonumber(sgItem.Mastery)) or 0
+            Runtime.HasCDK = (cdkItem and cdkItem.Owned == true) or false
+            Runtime.CDKMastery = (cdkItem and tonumber(cdkItem.Mastery)) or 0
+            Runtime.HasSpikeyTrident = spikeyOwned
+            Runtime.HasHallowScythe = hallowOwned
+            Runtime.HasKabucha = kabuchaOwned
 
-            -- Determine current priority task label
-            local taskLabel = "BANANA KAITUN (ITEMS / IDLE LEVEL)"
-            if isSea3() and not pulled then
-                if stage == 0 then
-                    if findBoss("rip_indra True Form") then
-                        taskLabel = "PRIORITY #1: RIP_INDRA SPAWNED!"
-                    else
-                        taskLabel = "WAITING / HUNTING RIP_INDRA (STAGE 0)"
-                    end
-                elseif mirrorCnt == 0 and getgenv().KaitunState.AutoDoughKing then
-                    if findBoss("Dough King") then
-                        taskLabel = "PRIORITY: DOUGH KING (MIRROR FRACTAL)"
-                    else
-                        taskLabel = "NEED MIRROR FRACTAL (DOUGH KING)"
-                    end
-                elseif findMirage() and getgenv().KaitunState.AutoMirageLever then
-                    taskLabel = "PRIORITY: MIRAGE ISLAND & BLUE GEAR!"
-                else
-                    taskLabel = "READY FOR MIRAGE / PULL LEVER"
-                end
-            elseif pulled then
-                taskLabel = "PULL LEVER DONE • BANANA KAITUN ACTIVE"
-            end
-
-            Runtime.ActiveTask = taskLabel
-            local displayStatus = (Runtime.BananaMission ~= "" and Runtime.BananaMission) or taskLabel
-            ui:SetHeroTitle("CORE STATUS • " .. displayStatus)
-
-            cLevel:Set(lvl >= 2550, "Lv. " .. tostring(lvl))
+            -- Update Top 6 Core Status Cards (Strict Green/Red Verification)
+            cLevel:Set(lvl >= Runtime.MaxGrindLevel, string.format("Lv. %d / %d", lvl, Runtime.MaxGrindLevel))
             cRace:Set(isV3, race .. (isV3 and " (V3)" or " (V1/V2)"))
-            cLever:Set(pulled, pulled and "ĐÃ GẠT" or "CHƯA GẠT")
+            cLever:Set(pulled, pulled and "PULLED" or "NOT PULLED")
             cIndra:Set(stage > 0, "Stage " .. tostring(stage))
-            cMirror:Set(mirrorCnt > 0, mirrorCnt > 0 and ("Có x" .. mirrorCnt) or "Thiếu")
-            cValk:Set(hasValk, hasValk and "Đã có" or "Thiếu")
+            cMirror:Set(mirrorCnt > 0, mirrorCnt > 0 and ("Owned x" .. tostring(mirrorCnt)) or "Missing (x0)")
+            cValk:Set(valkOwned, valkOwned and "Owned" or "Missing")
 
-            local ghOwned = hasGodhuman or (owned["Godhuman"] or 0) > 0
-            local ghText = ghOwned and "Godhuman"
-                or (curMelee and string.format("GH (%s %d)", curMelee, curMas) or "Godhuman")
-            iGodhuman:Set(ghOwned, ghText)
-            iSkull:Set((owned["Skull Guitar"] or 0) > 0)
-            iCDK:Set((owned["Cursed Dual Katana"] or 0) > 0)
-            iKabucha:Set((owned["Kabucha"] or 0) > 0)
-            iHallow:Set((owned["Hallow Scythe"] or 0) > 0)
-            iSpikey:Set((owned["Spikey Trident"] or 0) > 0)
+            -- Update Economy, Melee Mastery & Weapons Grid
+            local elapsed = math.floor(os.clock() - sessionStart)
+            local mins = math.floor(elapsed / 60)
+            local secs = elapsed % 60
 
-            -- Mirage Blue Gear & Temple Lever execution when Mirage spawns and prerequisites are met
-            if isSea3() and not pulled and stage >= 2 and mirrorCnt > 0 and getgenv().KaitunState.AutoMirageLever then
-                local mirage = findMirage()
-                if mirage then
-                    local map = workspace:FindFirstChild("Map")
-                    local mystic = map and map:FindFirstChild("MysticIsland")
-                    if mystic then
-                        -- Look for Blue Gear MeshPart on MysticIsland
-                        for _, part in ipairs(mystic:GetDescendants()) do
-                            if part:IsA("MeshPart") and part.Transparency < 1 and part.Size.Magnitude < 15 then
-                                tweenTo(part.CFrame, 300)
-                                break
-                            end
-                        end
-                        -- Look at Moon & activate Race V3 ability
-                        local cam = workspace.CurrentCamera
-                        if cam and Lighting.GetMoonDirection then
-                            local moonDir = Lighting:GetMoonDirection()
-                            cam.CFrame = CFrame.lookAt(cam.CFrame.Position, cam.CFrame.Position + moonDir * 100)
-                            if CommE then
-                                pcall(function() CommE:FireServer("ActivateAbility") end)
-                            end
-                        end
-                    else
-                        local cf = mirage:IsA("BasePart") and mirage.CFrame or (mirage:IsA("Model") and mirage:GetPivot())
-                        if cf then tweenTo(cf + Vector3.new(0, 250, 0), 300) end
-                    end
-                end
-            end
+            iBeli:Set(beli >= 5000000, "Beli: $" .. formatCompactNumber(beli))
+            iFrags:Set(frags >= 5000, "Fragments: " .. formatCompactNumber(frags))
+            iBonesSession:Set(true, string.format("Bones: %d | %02d:%02d", bonesCnt, mins, secs))
 
-            -- Smart Mirage-Only Day/Night Hop in Sea 3
-            -- ONLY hops when Mirage IS present and cannot reach Night/Blue Gear in time.
-            -- When NO Mirage is present, stay put so Banana's own finder handles hopping cleanly.
-            local mirageNow = isSea3() and findMirage() or nil
-            if mirageNow then
-                if not Runtime.MirageSeenAt then Runtime.MirageSeenAt = os.clock() end
-                if getgenv().KaitunState.SmartHop and not pulled then
-                    local hasChalice = (lp.Character and (lp.Character:FindFirstChild("God's Chalice") or lp.Character:FindFirstChild("Sweet Chalice")))
-                        or (lp:FindFirstChild("Backpack") and (lp.Backpack:FindFirstChild("God's Chalice") or lp.Backpack:FindFirstChild("Sweet Chalice")))
-                    local cf = mirageNow:IsA("BasePart") and mirageNow.CFrame or (mirageNow:IsA("Model") and mirageNow:GetPivot())
-                    local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-                    if not hasChalice and cf and hrp then
-                        local dist = (hrp.Position - cf.Position).Magnitude
-                        local eta = dist / 350
-                        local mirageRem = math.max(0, 900 - (os.clock() - Runtime.MirageSeenAt))
-                        local ct = Lighting.ClockTime
-                        local isDay = (ct >= 5 and ct < 18)
-                        local timeToNight = isDay and ((18 - ct) * 60) or 0
-                        local needed = math.max(eta, timeToNight) + 30
-                        if isDay and needed > mirageRem then
-                            warn(string.format("[KaitunLevel] Mirage in DAY & won't make Night in time (ETA: %.0fs, ToNight: %.0fs, Rem: %.0fs). Hopping...", eta, timeToNight, mirageRem))
-                            hopServer()
-                        end
-                    end
-                end
+            if hasGH then
+                iGodhuman:Set(true, string.format("Godhuman: %d Mas", ghMas))
             else
-                Runtime.MirageSeenAt = nil
+                iGodhuman:Set(false, string.format("Godhuman: %d/9 Ready", readyCount))
             end
-        end)
-        task.wait(4)
-    end
-end)
 
--- SafeZone Chalice Guard (Highest Priority)
-task.spawn(function()
-    local safeCF = CFrame.new(-5075, 315, -3150)
-    while task.wait(0.8) do
-        if getgenv().KaitunState and getgenv().KaitunState.SafeZoneChalice then
-            local char = lp.Character
-            local bp = lp:FindFirstChild("Backpack")
-            local hasChalice = (char and (char:FindFirstChild("God's Chalice") or char:FindFirstChild("Sweet Chalice")))
-                or (bp and (bp:FindFirstChild("God's Chalice") or bp:FindFirstChild("Sweet Chalice")))
-            if hasChalice and char and char:FindFirstChild("HumanoidRootPart") then
-                ui:SetHeroTitle("CORE STATUS • CHALICE SAFEZONE ACTIVE!")
-                char.HumanoidRootPart.CFrame = safeCF
+            if v1ReadyCount >= 4 or hasGH then
+                iV1Melees:Set(true, "V1 Base: 4/4 (400+)")
+            else
+                iV1Melees:Set(false, lowestV1Text or string.format("V1 Base: %d/4 (400)", v1ReadyCount))
             end
-        end
-    end
-end)
 
--- Auto Buy Target Fruits (Normal Shop & Mirage Stock)
-task.spawn(function()
-    local TARGET_FRUITS = { "lightning", "rumble", "kitsune", "dragon", "control", "venom" }
-    local function isTargetFruit(name)
-        local low = string.lower(tostring(name or ""))
-        for _, kw in ipairs(TARGET_FRUITS) do
-            if string.find(low, kw, 1, true) then
-                return true
-            end
-        end
-        return false
-    end
-
-    while task.wait(15) do
-        if getgenv().KaitunState and getgenv().KaitunState.AutoBuyFruits then
-            pcall(function()
-                local data = lp:FindFirstChild("Data")
-                local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
-                local currentFruit = data and data:FindFirstChild("DevilFruit") and tostring(data.DevilFruit.Value) or ""
-
-                for _, isMirage in ipairs({ false, true }) do
-                    local okStock, stock = pcall(function()
-                        return CommF:InvokeServer("GetFruits", isMirage)
-                    end)
-                    if okStock and type(stock) == "table" then
-                        for _, fruit in ipairs(stock) do
-                            if type(fruit) == "table" and fruit.OnSale and isTargetFruit(fruit.Name) then
-                                local price = tonumber(fruit.Price) or 0
-                                if beli >= price and currentFruit ~= fruit.Name then
-                                    local okBuy, resBuy = pcall(function()
-                                        return CommF:InvokeServer("PurchaseRawFruit", fruit.Name, isMirage)
-                                    end)
-                                    print("[AutoBuyFruit]", isMirage and "Mirage" or "Normal", fruit.Name, "ok:", okBuy, resBuy)
-                                    beli = beli - price
-                                    currentFruit = fruit.Name
-                                end
-                            end
-                        end
-                    end
+            local function updateStyleCard(card, canonicalId, labelPrefix)
+                local sm = styleMasteries[canonicalId]
+                local m = (sm and sm.Mastery) or 0
+                local ok = (sm and sm.Owned and m >= 400) or false
+                if sm and sm.Owned then
+                    card:Set(ok, string.format("%s: %d/400", labelPrefix, m))
+                else
+                    card:Set(false, labelPrefix .. ": Missing")
                 end
-            end)
-        end
+            end
+
+            updateStyleCard(iSuperhuman,   "Superhuman",      "Superhuman")
+            updateStyleCard(iDeathStep,    "Death Step",      "Death Step")
+            updateStyleCard(iSharkman,     "Sharkman Karate", "Sharkman")
+            updateStyleCard(iElectricClaw, "Electric Claw",   "Electric Claw")
+            updateStyleCard(iDragonTalon,  "Dragon Talon",    "Dragon Talon")
+
+            iSkull:Set(Runtime.HasSkullGuitar, Runtime.HasSkullGuitar and string.format("Skull Guitar (%d)", Runtime.SkullMastery) or "Skull Guitar: Missing")
+            iCDK:Set(Runtime.HasCDK, Runtime.HasCDK and string.format("CDK (%d)", Runtime.CDKMastery) or "CDK: Missing")
+            iSpikey:Set(spikeyOwned, spikeyOwned and "Spikey Trident: Owned" or "Spikey Trident: Missing")
+            iHallow:Set(hallowOwned, hallowOwned and "Hallow Scythe: Owned" or "Hallow Scythe: Missing")
+            iKabucha:Set(kabuchaOwned, kabuchaOwned and "Kabucha: Owned" or "Kabucha: Missing")
+
+            -- Execute State-Machine Routing & Style Rotation
+            if isBananaOptionsReady() then
+                maybeRotateFightingStyle()
+                local desiredMode, desiredReason = chooseDesiredMode()
+                SetFarmMode(desiredMode, desiredReason)
+            end
+
+            renderExclusiveCoreStatus()
+        end)
+        task.wait(3)
     end
 end)
 
--- Discord Webhook Reporter (every 5 minutes)
+-- ============================================================================
+-- 10. DISCORD WEBHOOK REPORTER (EVERY 5 MINUTES • ENGLISH)
+-- ============================================================================
 task.spawn(function()
     local req = request or http_request or (syn and syn.request)
     if not req then return end
-    while task.wait(300) do
+    while ui.ScreenGui and ui.ScreenGui.Parent do
+        task.wait(300)
         if getgenv().KaitunState and getgenv().KaitunState.WebhookEnabled and getgenv().KaitunState.WebhookUrl ~= "" then
             pcall(function()
-                local data = lp:FindFirstChild("Data")
-                local beli = data and data:FindFirstChild("Beli") and data.Beli.Value or 0
-                local frags = data and data:FindFirstChild("Fragments") and data.Fragments.Value or 0
                 local payload = HttpService:JSONEncode({
                     username = "Kaitun Level",
                     embeds = {{
-                        title = "Kaitun Status • " .. lp.Name,
+                        title = "Kaitun Level • " .. lp.Name,
                         color = 3719160,
                         fields = {
-                            { name = "Level", value = tostring(Runtime.Level), inline = true },
-                            { name = "Race", value = tostring(Runtime.Race) .. (Runtime.IsV3 and " (V3)" or ""), inline = true },
-                            { name = "Pull Lever", value = Runtime.PulledLever and "ĐÃ GẠT" or "CHƯA GẠT", inline = true },
+                            { name = "Level", value = string.format("%d / %d", Runtime.Level, Runtime.MaxGrindLevel), inline = true },
+                            { name = "Race", value = tostring(Runtime.Race) .. (Runtime.IsV3 and " (V3)" or " (V1/V2)"), inline = true },
+                            { name = "Pull Lever", value = Runtime.PulledLever and "PULLED" or "NOT PULLED", inline = true },
                             { name = "rip_indra", value = "Stage " .. tostring(Runtime.V4Stage), inline = true },
                             { name = "Mirror Fractal", value = "x" .. tostring(Runtime.MirrorCount), inline = true },
-                            { name = "Valkyrie Helm", value = Runtime.HasValk and "Có" or "Thiếu", inline = true },
-                            { name = "Beli / Frags", value = "$" .. tostring(beli) .. " / " .. tostring(frags), inline = false },
-                            { name = "Task", value = tostring(Runtime.ActiveTask), inline = false },
+                            { name = "Godhuman", value = Runtime.HasGodhuman and ("Owned (Mas " .. tostring(Runtime.GodhumanMastery) .. ")") or (tostring(Runtime.StylesReadyCount) .. "/9 Styles"), inline = true },
+                            { name = "Economy", value = string.format("Beli: $%s | Frags: %s | Bones: %d", formatCompactNumber(Runtime.Beli), formatCompactNumber(Runtime.Fragments), Runtime.Bones), inline = false },
+                            { name = "Active Mode", value = string.format("%s (Base Kaitun: %s)", tostring(Runtime.CurrentMode), Runtime.BaseKaitunActive and "ON" or "OFF"), inline = false },
                         }
                     }}
                 })
@@ -689,9 +1612,13 @@ task.spawn(function()
     end
 end)
 
--- Tracker ESP (Mirage, Sea 3 Event Islands, Sea 2 & Sea 3 Key Locations)
+-- ============================================================================
+-- 11. READ-ONLY ISLAND & EVENT TRACKER ESP (ENGLISH • ZERO MOVEMENT CALLS)
+-- ============================================================================
 task.spawn(function()
-    local RunService = game:GetService("RunService")
+    local oldFolder = workspace:FindFirstChild("_KaitunTrackerESP")
+    if oldFolder then oldFolder:Destroy() end
+
     local folder = Instance.new("Folder")
     folder.Name = "_KaitunTrackerESP"
     folder.Parent = workspace
@@ -699,7 +1626,7 @@ task.spawn(function()
     local SEA2_LOCS = {
         { name = "Secret Lab (Cyborg)", pos = Vector3.new(-5560, 237, -5950), col = Color3.fromRGB(0, 225, 255) },
         { name = "Cafe",                pos = Vector3.new(-380, 73, 297),     col = Color3.fromRGB(255, 210, 90) },
-        { name = "Alchemist (V2)",      pos = Vector3.new(-2448, 73, -3210),  col = Color3.fromRGB(100, 240, 140) },
+        { name = "Alchemist (Race V2)", pos = Vector3.new(-2448, 73, -3210),  col = Color3.fromRGB(100, 240, 140) },
         { name = "Dark Arena",          pos = Vector3.new(3780, 13, -3498),   col = Color3.fromRGB(240, 100, 120) },
     }
     local SEA3_LOCS = {
@@ -716,6 +1643,24 @@ task.spawn(function()
 
     local markers = {}
     local mirageFirstSeen = nil
+
+    local function getWorldPosition(obj)
+        if not obj then return nil end
+        if obj:IsA("BasePart") then
+            return obj.Position
+        end
+        if obj:IsA("Model") then
+            if obj.PrimaryPart then
+                return obj.PrimaryPart.Position
+            end
+            local part = obj:FindFirstChildWhichIsA("BasePart", true)
+            if part then
+                return part.Position
+            end
+        end
+        return nil
+    end
+
     local function setMarker(id, title, pos, col)
         local m = markers[id]
         if not m then
@@ -727,7 +1672,7 @@ task.spawn(function()
             p.Size = Vector3.new(1, 1, 1)
             p.Parent = folder
             local bb = Instance.new("BillboardGui", p)
-            bb.Size = UDim2.fromOffset(210, 46)
+            bb.Size = UDim2.fromOffset(220, 46)
             bb.AlwaysOnTop = true
             local lbl = Instance.new("TextLabel", bb)
             lbl.Size = UDim2.fromScale(1, 1)
@@ -749,7 +1694,14 @@ task.spawn(function()
         end
     end
 
-    RunService.RenderStepped:Connect(function()
+    local renderConn
+    renderConn = RunService.RenderStepped:Connect(function()
+        if not ui.ScreenGui or not ui.ScreenGui.Parent then
+            clearMarkers()
+            if folder and folder.Parent then folder:Destroy() end
+            renderConn:Disconnect()
+            return
+        end
         if not (getgenv().KaitunState and getgenv().KaitunState.Tracker) then
             if next(markers) ~= nil then clearMarkers() end
             return
@@ -771,16 +1723,17 @@ task.spawn(function()
                 else
                     local toNight = math.max(0, math.ceil((18 - ct) * 60))
                     local tnStr = toNight >= 60 and string.format("%dm%02ds", math.floor(toNight / 60), toNight % 60) or (toNight .. "s")
-                    timeStr = "DAY (Tối sau " .. tnStr .. ")"
+                    timeStr = "DAY (Night in " .. tnStr .. ")"
                 end
-                m.lbl.Text = string.format("%s\n[%d studs | ETA @350: %s | ~%s | %s]", m.title, d, etaStr, remStr, timeStr)
+                m.lbl.Text = string.format("%s\n[%d studs | ETA: %s | ~%s | %s]", m.title, d, etaStr, remStr, timeStr)
             else
                 m.lbl.Text = string.format("%s\n[%d studs]", m.title, d)
             end
         end
     end)
 
-    while task.wait(2) do
+    while ui.ScreenGui and ui.ScreenGui.Parent do
+        task.wait(2)
         if getgenv().KaitunState and getgenv().KaitunState.Tracker then
             if isSea2() then
                 for _, loc in ipairs(SEA2_LOCS) do setMarker(loc.name, loc.name, loc.pos, loc.col) end
@@ -791,12 +1744,12 @@ task.spawn(function()
                 local map = workspace:FindFirstChild("Map")
                 for _, ev in ipairs(EVENT_ISLANDS) do
                     local obj = (locs and locs:FindFirstChild(ev.key)) or (map and map:FindFirstChild(ev.alt))
-                    if obj then
+                    local pos = getWorldPosition(obj)
+                    if pos then
                         if ev.key == "Mirage Island" and not mirageFirstSeen then
                             mirageFirstSeen = os.clock()
                         end
-                        local cf = obj:IsA("BasePart") and obj.CFrame or (obj:IsA("Model") and obj:GetPivot())
-                        if cf then setMarker(ev.key, ev.key, cf.Position, ev.col) end
+                        setMarker(ev.key, ev.key, pos, ev.col)
                     elseif markers[ev.key] then
                         if ev.key == "Mirage Island" then mirageFirstSeen = nil end
                         markers[ev.key].part:Destroy()
@@ -808,148 +1761,32 @@ task.spawn(function()
     end
 end)
 
--- Deploy Banana kaitunbf (Enabled by default unless getgenv().ENABLE_BANANA_KAITUN == false)
-if getgenv().ENABLE_BANANA_KAITUN ~= false and not getgenv().__BANANA_KAITUN_LAUNCHED then
-    getgenv().__BANANA_KAITUN_LAUNCHED = true
-    getgenv().__BANANA_SCRIPT_ROUTE = "kaitunbf"
+-- ============================================================================
+-- 12. HEADLESS LAUNCH OR ATTACH TO BANANA CAT HUB V2 (ROUTE: "mainbf")
+-- ============================================================================
+if getgenv().ENABLE_BANANA_KAITUN ~= false then
+    installZeroFrameBananaBlocker()
 
-    local bananaConfig = {
-        ScriptName = "kaitunLevel",
-        Team = "Pirates",
-        FastTween = true,
-        AutoHop = true,
-        HopWhenIdle = true,
-        FpsBoost = true,
-        FpsCap = 30,
-        BlockAcc = false,
-        BlackScreen = false,
-        FarmBoneForx2EXP = false,
-        AutoGodhuman = (getgenv().KaitunState.AutoGodhuman ~= false),
-        ["Distance Farm Aura"] = 300,
-        ["Kill Mob"] = (getgenv().KaitunState.AuraFarm == true),
-        ["Bring Mob"] = true,
-        WebhookEnabled = true,
-        WebhookUrl = "https://discord.com/api/webhooks/1356613915450019851/VbTXE0iVdFW-IucmT4ysRITBzzonfcon4V5QQY5AKQmk8hEI3JkI6pSPErNqT-_BbM58",
-        WebhookIntervalMinutes = 5,
-        GetItems = {
-            Melee = {
-                ["Superhuman"] = true,
-                ["Death Step"] = true,
-                ["Sharkman Karate"] = true,
-                ["Electric Claw"] = true,
-                ["Dragon Talon"] = true,
-                ["Godhuman"] = (getgenv().KaitunState.AutoGodhuman ~= false)
-            },
-            Sword = {
-                ["Saber"] = true,
-                ["Gravity Blade"] = true,
-                ["Rengoku"] = true,
-                ["Soul Cane"] = true,
-                ["Bisento"] = true,
-                ["Midnight Blade"] = true,
-                ["Buddy Sword"] = true,
-                ["Spikey Trident"] = true,
-                ["Hallow Scythe"] = true,
-                ["Cursed Dual Katana"] = true
-            },
-            Gun = {
-                ["Serpent Bow"] = true,
-                ["Kabucha"] = true,
-                ["Skull Guitar"] = true
-            },
-            Accessory = {
-                ["Ghoul Mask"] = true,
-                ["Pilot Helmet"] = true,
-                ["Lei"] = true
-            },
-            Race = {
-                ["Race V2"] = true
-            }
-        },
-        BuyHaki = {
-            ["Enhancement"] = true,
-            ["Skyjump"] = true,
-            ["Flash Step"] = true,
-            ["Observation"] = true,
-            ["Legendary Haki"] = true
-        }
-    }
-
-    Config = bananaConfig
-    getgenv().Config = bananaConfig
-
-    task.spawn(function()
-        local okB, errB = pcall(function()
-            return loadstring(game:HttpGet("https://banana-hub.xyz/loader/banana.lua"))()
-        end)
-        if not okB then
-            warn("[KaitunLevel] Banana kaitunbf error:", tostring(errB))
-        end
-    end)
-
-    -- Auto-hide Banana's default Kaitun UI & scrape its Active Mission status
-    task.spawn(function()
-        local CoreGui = game:GetService("CoreGui")
-        local bananaGui = nil
-        for _ = 1, 30 do
-            task.wait(1)
-            for _, root in ipairs({(gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui")}) do
-                if root then
-                    for _, sg in ipairs(root:GetChildren()) do
-                        if sg:IsA("ScreenGui") and sg.Name ~= "KaitunLevelUI" then
-                            for _, desc in ipairs(sg:GetDescendants()) do
-                                if desc:IsA("TextLabel") and string.find(desc.Text or "", "Banana Cat") then
-                                    sg.Enabled = false
-                                    bananaGui = sg
-                                    break
-                                end
-                            end
-                        end
-                        if bananaGui then break end
-                    end
+    if isBananaOptionsReady() then
+        -- Already loaded in current VM: lock GUIs hidden and immediately synchronize state machine
+        for _, root in ipairs({ (gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui") }) do
+            if root then
+                for _, sg in ipairs(root:GetChildren()) do
+                    inspectAndGuardGui(sg)
                 end
-                if bananaGui then break end
             end
-            if bananaGui then break end
         end
+    elseif not getgenv().__BANANA_V2_HEADLESS_LAUNCHED then
+        getgenv().__BANANA_V2_HEADLESS_LAUNCHED = true
+        getgenv().__BANANA_SCRIPT_ROUTE = "mainbf"
 
-        while bananaGui and bananaGui.Parent do
-            pcall(function()
-                if bananaGui.Enabled then bananaGui.Enabled = false end
-                local foundMission = ""
-                for _, desc in ipairs(bananaGui:GetDescendants()) do
-                    if desc:IsA("TextLabel") then
-                        local clean = string.gsub(desc.Text or "", "<[^>]+>", "")
-                        if clean == "Active mission" and desc.Parent then
-                            for _, sib in ipairs(desc.Parent:GetChildren()) do
-                                if sib:IsA("TextLabel") and sib ~= desc then
-                                    local st = string.gsub(sib.Text or "", "<[^>]+>", "")
-                                    if #st > 3 and not string.find(st, "^Quest:") and #st > #foundMission then
-                                        foundMission = st
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-                if foundMission == "" then
-                    for _, desc in ipairs(bananaGui:GetDescendants()) do
-                        if desc:IsA("TextLabel") then
-                            local t = string.gsub(desc.Text or "", "<[^>]+>", "")
-                            if string.find(t, "Farming") or string.find(t, "Getting") or string.find(t, "Mastery")
-                                or string.find(t, "Waiting") or string.find(t, "Idle") or string.find(t, "Buying") then
-                                if #t > #foundMission and #t < 95 then
-                                    foundMission = t
-                                end
-                            end
-                        end
-                    end
-                end
-                if foundMission ~= "" then
-                    Runtime.BananaMission = foundMission
-                end
+        task.spawn(function()
+            local okB, errB = pcall(function()
+                return loadstring(game:HttpGet("https://banana-hub.xyz/loader/banana.lua"))()
             end)
-            task.wait(2)
-        end
-    end)
+            if not okB then
+                warn("[KaitunLevel] Banana Cat Hub V2 loader error:", tostring(errB))
+            end
+        end)
+    end
 end

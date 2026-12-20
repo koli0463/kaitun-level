@@ -1,40 +1,40 @@
 --[[
-    KaitunUI Library — Blue Dragon Glass Edition
+    KaitunUI Library — Blue Dragon Glass Edition (Headless Orchestrator UI)
     Standalone Roblox Luau UI Library for Kaitun Level
     Features:
-      - Floating draggable window with internal Blue Dragon backdrop (never covers full game screen)
+      - Floating draggable glass window (never blocks full screen; sits above Black Screen overlay)
       - Topbar: Logo + "Kaitun Level" | Centered tabs ("Showing", "Manual") | Wrench Hide/Show button
-      - Floating Wrench restore button when UI is hidden
+      - Floating Wrench restore button when main window is minimized
       - "Showing" tab:
-          * Primary Hero Section (top-center ~30% offset): Core status cards (Level, Race, Pull Lever, etc.)
-          * Secondary Items Grid (lower section): Horizontal 3-column grid with green/red circular status dots
-      - "Manual" tab: Interactive toggle rows with green/red circular status dots
+          * Exclusive CORE STATUS Banner: Primary orchestrator status + live active Banana V2 flags readout
+          * Primary Hero Grid: 6 core progression cards (Level, Race / V3, Pull Lever, rip_indra, Mirror Fractal, Valkyrie Helm)
+          * Secondary Verification Grid: Real-time Melee Mastery per fighting style, Economy (Beli/Fragments/Bones), and Weapons/Stash check
+      - "Manual" tab: Interactive toggles & input actions with green/red circular status dots
 ]]
 
 local CoreGui = game:GetService("CoreGui")
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local KaitunUI = {}
 KaitunUI.__index = KaitunUI
 
 local COLORS = {
-    Bg        = Color3.fromRGB(8, 14, 28),
-    Topbar    = Color3.fromRGB(6, 11, 22),
-    Card      = Color3.fromRGB(12, 22, 42),
-    CardHover = Color3.fromRGB(18, 32, 60),
-    Border    = Color3.fromRGB(70, 165, 240),
-    BorderDim = Color3.fromRGB(45, 95, 145),
-    TextMain  = Color3.fromRGB(238, 246, 255),
-    TextSub   = Color3.fromRGB(150, 175, 208),
-    Accent    = Color3.fromRGB(56, 189, 248),
-    Green     = Color3.fromRGB(34, 197, 94),
-    Red       = Color3.fromRGB(239, 68, 68),
-    Yellow    = Color3.fromRGB(250, 204, 21),
+    Bg         = Color3.fromRGB(8, 14, 28),
+    Topbar     = Color3.fromRGB(6, 11, 22),
+    BannerBg   = Color3.fromRGB(10, 24, 48),
+    Card       = Color3.fromRGB(12, 22, 42),
+    CardHover  = Color3.fromRGB(18, 32, 60),
+    Border     = Color3.fromRGB(70, 165, 240),
+    BorderDim  = Color3.fromRGB(45, 95, 145),
+    TextMain   = Color3.fromRGB(238, 246, 255),
+    TextSub    = Color3.fromRGB(150, 175, 208),
+    Accent     = Color3.fromRGB(56, 189, 248),
+    Green      = Color3.fromRGB(34, 197, 94),
+    Red        = Color3.fromRGB(239, 68, 68),
+    Yellow     = Color3.fromRGB(250, 204, 21),
 }
 
--- Standard Roblox AssetId for a crisp wrench icon (Lucide/Material style)
 local DEFAULT_WRENCH_ICON = "rbxassetid://6034509993"
 
 local function makeCorner(parent, radius)
@@ -86,7 +86,7 @@ end
 function KaitunUI.CreateWindow(opts)
     opts = opts or {}
     local titleText = opts.Title or "Kaitun Level"
-    local logoImage = opts.LogoImage or "" -- Optional rbxassetid:// for Blue Dragon backdrop & logo
+    local logoImage = opts.LogoImage or ""
     local wrenchIcon = opts.WrenchIcon or DEFAULT_WRENCH_ICON
 
     local lp = Players.LocalPlayer
@@ -98,11 +98,12 @@ function KaitunUI.CreateWindow(opts)
 
     local sg = Instance.new("ScreenGui")
     sg.Name = "KaitunLevelUI"
+    sg.DisplayOrder = 100
     sg.ResetOnSpawn = false
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.Parent = parentGui
 
-    -- Floating Wrench Button (shown when main window is hidden)
+    -- Floating Wrench Button (shown when main window is minimized)
     local floatBtn = Instance.new("ImageButton")
     floatBtn.Name = "FloatingWrench"
     floatBtn.Size = UDim2.fromOffset(44, 44)
@@ -126,17 +127,16 @@ function KaitunUI.CreateWindow(opts)
     -- Main Floating Window
     local win = Instance.new("Frame")
     win.Name = "MainWindow"
-    win.Size = UDim2.fromOffset(700, 440)
-    win.Position = UDim2.new(0.5, -350, 0.5, -220)
+    win.Size = UDim2.fromOffset(740, 480)
+    win.Position = UDim2.new(0.5, -370, 0.5, -240)
     win.BackgroundColor3 = COLORS.Bg
-    win.BackgroundTransparency = 0.18
+    win.BackgroundTransparency = 0.14
     win.BorderSizePixel = 0
     win.ClipsDescendants = true
     win.Parent = sg
     makeCorner(win, 14)
     makeStroke(win, COLORS.Border, 1.4, 0.45)
 
-    -- Internal Blue Dragon Backdrop (confined strictly inside menu window)
     if logoImage ~= "" then
         local bgImg = Instance.new("ImageLabel")
         bgImg.Name = "DragonBackdrop"
@@ -154,7 +154,7 @@ function KaitunUI.CreateWindow(opts)
     topbar.Name = "Topbar"
     topbar.Size = UDim2.new(1, 0, 0, 50)
     topbar.BackgroundColor3 = COLORS.Topbar
-    topbar.BackgroundTransparency = 0.22
+    topbar.BackgroundTransparency = 0.2
     topbar.BorderSizePixel = 0
     topbar.ZIndex = 2
     topbar.Parent = win
@@ -171,7 +171,7 @@ function KaitunUI.CreateWindow(opts)
 
     -- Left Brand (Logo + Title)
     local brandFrame = Instance.new("Frame")
-    brandFrame.Size = UDim2.new(0, 180, 1, 0)
+    brandFrame.Size = UDim2.new(0, 210, 1, 0)
     brandFrame.Position = UDim2.fromOffset(14, 0)
     brandFrame.BackgroundTransparency = 1
     brandFrame.ZIndex = 3
@@ -237,7 +237,6 @@ function KaitunUI.CreateWindow(opts)
     hPad.PaddingLeft = UDim.new(0, 6)
     hPad.PaddingRight = UDim.new(0, 6)
 
-    -- Toggle UI visibility via Wrench buttons
     hideBtn.MouseButton1Click:Connect(function()
         win.Visible = false
         floatBtn.Visible = true
@@ -270,73 +269,113 @@ function KaitunUI.CreateWindow(opts)
     showingPage.Parent = content
 
     local sPad = Instance.new("UIPadding", showingPage)
-    sPad.PaddingTop = UDim.new(0, 18)
-    sPad.PaddingBottom = UDim.new(0, 18)
-    sPad.PaddingLeft = UDim.new(0, 18)
-    sPad.PaddingRight = UDim.new(0, 18)
+    sPad.PaddingTop = UDim.new(0, 14)
+    sPad.PaddingBottom = UDim.new(0, 16)
+    sPad.PaddingLeft = UDim.new(0, 16)
+    sPad.PaddingRight = UDim.new(0, 16)
 
     local sList = Instance.new("UIListLayout", showingPage)
-    sList.Padding = UDim.new(0, 14)
+    sList.Padding = UDim.new(0, 12)
     sList.SortOrder = Enum.SortOrder.LayoutOrder
 
-    -- Primary Hero Section (~30% from center/top prominence: Core Account Status)
+    -- Exclusive CORE STATUS Banner (Decoupled from base Banana UI)
+    local statusBanner = Instance.new("Frame")
+    statusBanner.Name = "CoreStatusBanner"
+    statusBanner.Size = UDim2.new(1, 0, 0, 52)
+    statusBanner.AutomaticSize = Enum.AutomaticSize.Y
+    statusBanner.BackgroundColor3 = COLORS.BannerBg
+    statusBanner.BackgroundTransparency = 0.16
+    statusBanner.BorderSizePixel = 0
+    statusBanner.LayoutOrder = 1
+    statusBanner.Parent = showingPage
+    makeCorner(statusBanner, 10)
+    local bannerStroke = makeStroke(statusBanner, COLORS.Accent, 1.2, 0.35)
+
+    local bPad = Instance.new("UIPadding", statusBanner)
+    bPad.PaddingTop = UDim.new(0, 8)
+    bPad.PaddingBottom = UDim.new(0, 8)
+    bPad.PaddingLeft = UDim.new(0, 12)
+    bPad.PaddingRight = UDim.new(0, 12)
+
+    local bList = Instance.new("UIListLayout", statusBanner)
+    bList.Padding = UDim.new(0, 4)
+    bList.SortOrder = Enum.SortOrder.LayoutOrder
+
     local heroHeader = Instance.new("TextLabel")
+    heroHeader.Name = "PrimaryCoreStatus"
     heroHeader.Size = UDim2.new(1, 0, 0, 18)
+    heroHeader.AutomaticSize = Enum.AutomaticSize.Y
     heroHeader.BackgroundTransparency = 1
     heroHeader.Font = Enum.Font.GothamBold
     heroHeader.TextSize = 12
+    heroHeader.TextWrapped = true
     heroHeader.TextColor3 = COLORS.Accent
-    heroHeader.TextXAlignment = Enum.TextXAlignment.Center
-    heroHeader.Text = "CORE STATUS • LEVEL / RACE / PULL LEVER"
+    heroHeader.TextXAlignment = Enum.TextXAlignment.Left
+    heroHeader.Text = "CORE STATUS • Initializing Headless State Machine..."
     heroHeader.LayoutOrder = 1
-    heroHeader.Parent = showingPage
+    heroHeader.Parent = statusBanner
 
+    local flagsHeader = Instance.new("TextLabel")
+    flagsHeader.Name = "ActiveFlagsStatus"
+    flagsHeader.Size = UDim2.new(1, 0, 0, 15)
+    flagsHeader.AutomaticSize = Enum.AutomaticSize.Y
+    flagsHeader.BackgroundTransparency = 1
+    flagsHeader.Font = Enum.Font.GothamMedium
+    flagsHeader.TextSize = 11
+    flagsHeader.TextWrapped = true
+    flagsHeader.TextColor3 = COLORS.TextSub
+    flagsHeader.TextXAlignment = Enum.TextXAlignment.Left
+    flagsHeader.Text = "Active Flags: Waiting for Banana Cat Hub V2 Options..."
+    flagsHeader.LayoutOrder = 2
+    flagsHeader.Parent = statusBanner
+
+    -- Primary Hero Cards Grid
     local heroContainer = Instance.new("Frame")
     heroContainer.Name = "HeroGrid"
-    heroContainer.Size = UDim2.new(1, 0, 0, 118)
+    heroContainer.Size = UDim2.new(1, 0, 0, 114)
     heroContainer.AutomaticSize = Enum.AutomaticSize.Y
     heroContainer.BackgroundTransparency = 1
     heroContainer.LayoutOrder = 2
     heroContainer.Parent = showingPage
 
     local heroGrid = Instance.new("UIGridLayout", heroContainer)
-    heroGrid.CellSize = UDim2.new(0.322, 0, 0, 52)
-    heroGrid.CellPadding = UDim2.fromOffset(10, 10)
+    heroGrid.CellSize = UDim2.new(0.323, 0, 0, 50)
+    heroGrid.CellPadding = UDim2.fromOffset(9, 9)
     heroGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
     heroGrid.SortOrder = Enum.SortOrder.LayoutOrder
 
-    -- Divider between Core Status (top 30% center) and Items (bottom)
+    -- Divider
     local divider = Instance.new("Frame")
-    divider.Size = UDim2.new(0.92, 0, 0, 1)
+    divider.Size = UDim2.new(1, 0, 0, 1)
     divider.BackgroundColor3 = COLORS.Border
-    divider.BackgroundTransparency = 0.7
+    divider.BackgroundTransparency = 0.72
     divider.BorderSizePixel = 0
     divider.LayoutOrder = 3
     divider.Parent = showingPage
 
-    -- Secondary Items Section (Skull Guitar, Godhuman, Swords, etc.)
+    -- Secondary Melee Mastery, Economy & Stash Section
     local itemsHeader = Instance.new("TextLabel")
-    itemsHeader.Size = UDim2.new(1, 0, 0, 18)
+    itemsHeader.Size = UDim2.new(1, 0, 0, 16)
     itemsHeader.BackgroundTransparency = 1
     itemsHeader.Font = Enum.Font.GothamBold
-    itemsHeader.TextSize = 12
+    itemsHeader.TextSize = 11
     itemsHeader.TextColor3 = COLORS.TextSub
     itemsHeader.TextXAlignment = Enum.TextXAlignment.Left
-    itemsHeader.Text = "ITEMS & MELEE CHECK"
+    itemsHeader.Text = "MELEE MASTERY (GODHUMAN), ECONOMY & STASH VERIFICATION"
     itemsHeader.LayoutOrder = 4
     itemsHeader.Parent = showingPage
 
     local itemsContainer = Instance.new("Frame")
     itemsContainer.Name = "ItemsGrid"
-    itemsContainer.Size = UDim2.new(1, 0, 0, 120)
+    itemsContainer.Size = UDim2.new(1, 0, 0, 160)
     itemsContainer.AutomaticSize = Enum.AutomaticSize.Y
     itemsContainer.BackgroundTransparency = 1
     itemsContainer.LayoutOrder = 5
     itemsContainer.Parent = showingPage
 
     local itemsGrid = Instance.new("UIGridLayout", itemsContainer)
-    itemsGrid.CellSize = UDim2.new(0.322, 0, 0, 44)
-    itemsGrid.CellPadding = UDim2.fromOffset(10, 10)
+    itemsGrid.CellSize = UDim2.new(0.323, 0, 0, 40)
+    itemsGrid.CellPadding = UDim2.fromOffset(9, 8)
     itemsGrid.SortOrder = Enum.SortOrder.LayoutOrder
 
     -- Page 2: Manual
@@ -354,16 +393,15 @@ function KaitunUI.CreateWindow(opts)
     manualPage.Parent = content
 
     local mPad = Instance.new("UIPadding", manualPage)
-    mPad.PaddingTop = UDim.new(0, 16)
+    mPad.PaddingTop = UDim.new(0, 14)
     mPad.PaddingBottom = UDim.new(0, 16)
-    mPad.PaddingLeft = UDim.new(0, 18)
-    mPad.PaddingRight = UDim.new(0, 18)
+    mPad.PaddingLeft = UDim.new(0, 16)
+    mPad.PaddingRight = UDim.new(0, 16)
 
     local mList = Instance.new("UIListLayout", manualPage)
     mList.Padding = UDim.new(0, 8)
     mList.SortOrder = Enum.SortOrder.LayoutOrder
 
-    -- Tab buttons
     local function createTabBtn(name)
         local b = Instance.new("TextButton")
         b.Size = UDim2.fromOffset(90, 24)
@@ -401,9 +439,12 @@ function KaitunUI.CreateWindow(opts)
         ScreenGui = sg,
         Window = win,
         HeroHeader = heroHeader,
+        FlagsHeader = flagsHeader,
+        BannerStroke = bannerStroke,
         HeroContainer = heroContainer,
         ItemsContainer = itemsContainer,
         ManualPage = manualPage,
+        Colors = COLORS,
         _heroOrder = 0,
         _itemOrder = 0,
         _manualOrder = 0,
@@ -412,13 +453,30 @@ function KaitunUI.CreateWindow(opts)
     return self
 end
 
-function KaitunUI:SetHeroTitle(text)
+function KaitunUI:SetHeroTitle(text, tone)
     if self.HeroHeader then
         self.HeroHeader.Text = tostring(text)
+        local col = COLORS.Accent
+        if tone == "warn" then
+            col = COLORS.Yellow
+        elseif tone == "danger" then
+            col = COLORS.Red
+        elseif tone == "ok" then
+            col = COLORS.Green
+        end
+        self.HeroHeader.TextColor3 = col
+        if self.BannerStroke then
+            self.BannerStroke.Color = col
+        end
     end
 end
 
--- Add a core status card in the top-center Hero section (e.g. Level, Race, Pull Lever, rip_indra)
+function KaitunUI:SetActiveFlags(text)
+    if self.FlagsHeader then
+        self.FlagsHeader.Text = tostring(text)
+    end
+end
+
 function KaitunUI:AddCoreStatus(label, initialSubtext, initialActive)
     self._heroOrder = self._heroOrder + 1
     local card = Instance.new("Frame")
@@ -431,11 +489,11 @@ function KaitunUI:AddCoreStatus(label, initialSubtext, initialActive)
     makeStroke(card, COLORS.Border, 1, 0.65)
 
     local nameLbl = Instance.new("TextLabel")
-    nameLbl.Size = UDim2.new(1, -34, 0, 20)
-    nameLbl.Position = UDim2.fromOffset(12, 7)
+    nameLbl.Size = UDim2.new(1, -34, 0, 19)
+    nameLbl.Position = UDim2.fromOffset(12, 6)
     nameLbl.BackgroundTransparency = 1
     nameLbl.Font = Enum.Font.GothamBold
-    nameLbl.TextSize = 13
+    nameLbl.TextSize = 12
     nameLbl.TextColor3 = COLORS.TextMain
     nameLbl.TextXAlignment = Enum.TextXAlignment.Left
     nameLbl.Text = label
@@ -443,7 +501,7 @@ function KaitunUI:AddCoreStatus(label, initialSubtext, initialActive)
 
     local subLbl = Instance.new("TextLabel")
     subLbl.Size = UDim2.new(1, -34, 0, 16)
-    subLbl.Position = UDim2.fromOffset(12, 28)
+    subLbl.Position = UDim2.fromOffset(12, 26)
     subLbl.BackgroundTransparency = 1
     subLbl.Font = Enum.Font.GothamMedium
     subLbl.TextSize = 11
@@ -453,8 +511,8 @@ function KaitunUI:AddCoreStatus(label, initialSubtext, initialActive)
     subLbl.Parent = card
 
     local dot = Instance.new("Frame")
-    dot.Size = UDim2.fromOffset(12, 12)
-    dot.Position = UDim2.new(1, -22, 0.5, -6)
+    dot.Size = UDim2.fromOffset(11, 11)
+    dot.Position = UDim2.new(1, -21, 0.5, -5)
     dot.BackgroundColor3 = initialActive and COLORS.Green or COLORS.Red
     dot.BorderSizePixel = 0
     dot.Parent = card
@@ -470,7 +528,6 @@ function KaitunUI:AddCoreStatus(label, initialSubtext, initialActive)
     }
 end
 
--- Add an item/melee check card in the lower horizontal grid (e.g. Skull Guitar, Godhuman, CDK, Kabucha)
 function KaitunUI:AddItemStatus(label, initialActive)
     self._itemOrder = self._itemOrder + 1
     local card = Instance.new("Frame")
@@ -483,19 +540,20 @@ function KaitunUI:AddItemStatus(label, initialActive)
     makeStroke(card, COLORS.BorderDim, 1, 0.65)
 
     local nameLbl = Instance.new("TextLabel")
-    nameLbl.Size = UDim2.new(1, -32, 1, 0)
-    nameLbl.Position = UDim2.fromOffset(12, 0)
+    nameLbl.Size = UDim2.new(1, -30, 1, 0)
+    nameLbl.Position = UDim2.fromOffset(11, 0)
     nameLbl.BackgroundTransparency = 1
     nameLbl.Font = Enum.Font.GothamSemibold
-    nameLbl.TextSize = 12
+    nameLbl.TextSize = 11
     nameLbl.TextColor3 = COLORS.TextMain
     nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
     nameLbl.Text = label
     nameLbl.Parent = card
 
     local dot = Instance.new("Frame")
-    dot.Size = UDim2.fromOffset(11, 11)
-    dot.Position = UDim2.new(1, -21, 0.5, -5)
+    dot.Size = UDim2.fromOffset(10, 10)
+    dot.Position = UDim2.new(1, -19, 0.5, -5)
     dot.BackgroundColor3 = initialActive and COLORS.Green or COLORS.Red
     dot.BorderSizePixel = 0
     dot.Parent = card
@@ -504,14 +562,13 @@ function KaitunUI:AddItemStatus(label, initialActive)
     return {
         Set = function(_, isActive, customText)
             dot.BackgroundColor3 = isActive and COLORS.Green or COLORS.Red
-            if customText then
-                nameLbl.Text = customText
+            if customText ~= nil then
+                nameLbl.Text = tostring(customText)
             end
         end
     }
 end
 
--- Add an interactive toggle in the "Manual" tab
 function KaitunUI:AddManualToggle(label, desc, defaultVal, callback)
     self._manualOrder = self._manualOrder + 1
     local state = defaultVal == true
@@ -558,27 +615,24 @@ function KaitunUI:AddManualToggle(label, desc, defaultVal, callback)
     dot.Parent = btn
     makeCorner(dot, 99)
 
-    local function setState(v)
+    local function setState(v, silent)
         state = v == true
-        TweenService:Create(dot, TweenInfo.new(0.15), {
-            BackgroundColor3 = state and COLORS.Green or COLORS.Red
-        }):Play()
-        if callback then
+        dot.BackgroundColor3 = state and COLORS.Green or COLORS.Red
+        if not silent and callback then
             task.spawn(callback, state)
         end
     end
 
     btn.MouseButton1Click:Connect(function()
-        setState(not state)
+        setState(not state, false)
     end)
 
     return {
-        Set = function(_, v) setState(v) end,
+        Set = function(_, v, silent) setState(v, silent) end,
         Get = function() return state end
     }
 end
 
--- Add an input box + action button in the "Manual" tab (e.g. Join JobId)
 function KaitunUI:AddInputAction(label, placeholder, btnText, callback)
     self._manualOrder = self._manualOrder + 1
     local row = Instance.new("Frame")
