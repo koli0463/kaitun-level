@@ -52,8 +52,13 @@ Banana Cat Hub V2 (`mainbf`) exposes two synchronized globals in `getgenv()`:
 
 | Internal Flag Key (`Options[key]`) | Page / Section | Type | Role in Orchestrator |
 | :--- | :--- | :--- | :--- |
-| `"Farm Mastery"` | `Farming` / `Mastery Farm` | `toggle` | Must be `false` during `AuraFarm` / `AutoBone` / `AutoKatakuri`. |
-| `"Farm Material"` | `Farming` / `Farming Material` | `toggle` | Must be `false` unless explicitly farming materials in `Kaitun`. |
+| `"Farm Mastery"` | `Farming` / `Mastery Farm` | `toggle` | Must be `false` during `AuraFarm` / `AutoBone` / `AutoKatakuri` / `FarmMaterial`. |
+| `"Farm Material"` | `Farming` / `Farming Material` | `toggle` | Main toggle for `"FarmMaterial"` mode (`"Start Farm"` must be `false`; requires character in the material's valid Sea). |
+| `"Select Material"` | `Farming` / `Farming Material` | `dropdown` | Verified 15-item list: `"Vampire Fang"`, `"Fish Tail"`, `"Gunpowder"`, `"Bones"`, `"Mystic Droplet"`, `"Conjured Cocoa"`, `"Dragon Scale"`, `"Leather"`, `"Ectoplasm"`, `"Mini Tusk"`, `"Magma Ore"`, `"Scrap Metal"`, `"Angel Wings"`, `"Radioactive Material"`, `"Demonic Wisp"`. |
+| `"Teleport Old World"` | `Shop` / `Misc Shop` | `button` | Headless `callback()` to travel to First Sea. |
+| `"Teleport New World"` | `Shop` / `Misc Shop` | `button` | Headless `callback()` to travel to Second Sea (`"TravelSea2"` mode for `Mystic Droplet` / `Magma Ore`). |
+| `"Teleport Thid Sea"` | `Shop` / `Misc Shop` | `button` | Note exact Banana spelling `"Thid"`! Headless `callback()` to travel to Third Sea (`"TravelSea3"` mode). |
+| `"Auto Load Script"` | `Setting` / `Settings` | `toggle` | Forced `false` by `KaitunLevel` so Banana's internal `queue_on_teleport` does not race `KaitunLevel`'s teleport resume. |
 | `"Auto Farm Mastery 600 Melees"` | `Get and Upgrade Items` / `Mastery Weapon` | `toggle` | Must be `false` when `AuraFarm`, `AutoBone`, or `AutoKatakuri` owns the farm loop. |
 | `"Auto Trade Bone"` | `Get and Upgrade Items` / `Get Items` | `toggle` | Enabled (`true`) in `"AutoBone"` for Death King rolls (2x EXP / Fragments / Fire Essence). |
 | `"Auto New World"` | `Stack Farming` / `Auto World` | `toggle` | Sea 1 -> Sea 2 progression (`"Kaitun"` mode). |
@@ -137,4 +142,9 @@ When any volatile item (`Library Key`, `Hidden Key`, `Flower 1`, `Flower 2`, `Fl
 | `"AuraFarm"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Select Weapon" = "Melee"`, `"Select Method Farm" = "Aura Farm"`, `"Distance Farm Aura" = 300`, `"Auto Quest [Katakuri/Bone/Tyrant]" = false` | `"Start Farm" = true` |
 | `"AutoBone"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Select Weapon" = "Melee"`, `"Select Method Farm" = "Farm Bones"`, `"Auto Quest [Katakuri/Bone/Tyrant]" = true`, `"Auto Trade Bone" = true` | `"Start Farm" = true` |
 | `"AutoKatakuri"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Select Weapon" = "Melee"`, `"Select Method Farm" = "Farm Katakuri"`, `"Auto Quest [Katakuri/Bone/Tyrant]" = true`, `"Ignore Summon and Attack Katakuri" = false`, `"Summon Dough King" = true`, `"Attack Dough King" = true` | `"Start Farm" = true` |
+| `"FarmMaterial"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Start Farm" = false`, `"Select Weapon" = "Melee"`, `"Select Material" = <target>` | `"Farm Material" = true` |
+| `"EquipMelee"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Start Farm" = false`, `"Farm Material" = false` | `Options[<targetStyle.shopFlag>] = true` |
+| `"UnlockDragonTalon"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Start Farm" = false`, `"Farm Material" = false` | `"Dragon Talon" = true` |
+| `"UnlockGodhuman"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Start Farm" = false`, `"Farm Material" = false` | `"God Human" = true` |
+| `"TravelSea2"` / `"TravelSea3"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | Verify `canProceedWithServerChange`, set `__KAITUN_TELEPORT_RESUME = true` | `"Teleport New World"` / `"Teleport Thid Sea"` `callback()` |
 | `"Kaitun"` | Full Shutdown Phase + `Stop Tween` | `0.8s` | `"Select Weapon" = "Melee"`, `"Select Method Farm" = "Level Farm"`, enable eligible progression toggles (`Auto New/Third World`, `Auto CDK`, `Auto Soul Guitar`, etc.) | `"Start Farm" = true` (unless exclusive item quest owns loop) |

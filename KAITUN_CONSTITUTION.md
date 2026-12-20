@@ -23,7 +23,7 @@
 ## 4. Safe Guard & Execution Policy
 - **Rare/Volatile Item Protection (Split Into 2 Groups):** Continuously monitor `Backpack`, `Character`, and `ItemReplicationService` before any `ServerHop`, `Join JobId`, or `Rejoin`:
   - **`TWEEN_SAFE_ITEMS`** (`God's Chalice`, `Sweet Chalice`, `Fist of Darkness`): **HOLD** all hopping/rejoining, force all 21 Banana server-hop toggles to `false`, enable Banana's native `"Tween Safe if have Items"`, and surface a `[HOLD HOP]` alert on `CORE STATUS`.
-  - **`HOLD_HOP_ONLY_ITEMS`** (`Library Key`, `Hidden Key`, `Flower 1`, `Flower 2`, `Flower 3`): **ONLY** force all 21 Banana server-hop toggles to `false` and surface a `[HOLD HOP]` alert on `CORE STATUS`. Do **NOT** enable `"Tween Safe if have Items"`.
+  - **`HOLD_HOP_ONLY_ITEMS`** (`Library Key`, `Hidden Key`, `Flower 1`, `Flower 2`, `Flower 3`, `Fire Essence`): **ONLY** force all 21 Banana server-hop toggles to `false` and surface a `[HOLD HOP]` alert on `CORE STATUS`. Do **NOT** enable `"Tween Safe if have Items"`.
 - **Running Guard (Passive Read-Only):** Before launching Kaitun, passively check whether Banana Cat Hub V2 is already running (`Options` contains `"Start Farm"` & `"Select Method Farm"`, or `Settings` exists with `__BANANA_SCRIPT_ROUTE == "mainbf"`, or `"Nousigi Hub GUI"` / `"Nousigi Hub Btn"` / `"Nousigi Hub Notification"` exists in `CoreGui` / `PlayerGui`). If detected, `warn` and `return` immediately without overriding.
 - **No Unapproved MCP Execute:** Do NOT call MCP execution/test tools on a live Roblox client unless explicitly authorized by the user for a designated client PID.
 

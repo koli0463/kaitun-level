@@ -52,7 +52,12 @@ local function isBananaHubAlreadyRunning()
     return false, nil
 end
 
-if getgenv().ALLOW_ATTACH_EXISTING_BANANA ~= true then
+local isTeleportResume = (getgenv().__KAITUN_TELEPORT_RESUME == true)
+if isTeleportResume then
+    getgenv().__KAITUN_TELEPORT_RESUME = nil
+end
+
+if (not isTeleportResume) and (getgenv().ALLOW_ATTACH_EXISTING_BANANA ~= true) then
     local alreadyRunning, reason = isBananaHubAlreadyRunning()
     if alreadyRunning then
         warn("[KaitunLevel][GUARD] Banana Cat Hub V2 is already running (" .. tostring(reason) .. "). Aborting launch to prevent override.")
@@ -245,7 +250,7 @@ if getgenv().AUTO_REEXEC_KAITUN ~= false and not getgenv().__KAITUN_QOT_SET then
         getgenv().__KAITUN_QOT_SET = true
         pcall(function()
             qot(string.format(
-                'if getgenv().AUTO_REEXEC_KAITUN ~= false then getgenv().Key = %q; loadstring(game:HttpGet(%q))() end',
+                'if getgenv().AUTO_REEXEC_KAITUN ~= false then getgenv().__KAITUN_TELEPORT_RESUME = true; getgenv().Key = %q; loadstring(game:HttpGet(%q))() end',
                 tostring(getgenv().Key),
                 DEFAULT_MAIN_URL
             ))
@@ -281,9 +286,6 @@ getgenv().KaitunState = {
     EnableKaitun      = true, -- Always ON at startup per specification
     DisableRendering  = true, -- Always ON at startup per specification
     AutoMasteryRouter = (prevState.AutoMasteryRouter ~= false),
-    ForceAuraFarm     = (prevState.ForceAuraFarm == true),
-    ForceAutoBone     = (prevState.ForceAutoBone == true),
-    ForceAutoKatakuri = (prevState.ForceAutoKatakuri == true),
     AutoRipIndra      = (prevState.AutoRipIndra ~= false),
     AutoDoughKing     = (prevState.AutoDoughKing ~= false),
     AutoMirageLever   = (prevState.AutoMirageLever ~= false),
@@ -387,13 +389,14 @@ local TWEEN_SAFE_ITEMS = {
     "Fist of Darkness",
 }
 
--- Group B: Key / Flower volatile items -> HOLD HOP ONLY (do NOT trigger "Tween Safe if have Items")
+-- Group B: Key / Flower / Essence volatile items -> HOLD HOP ONLY (do NOT trigger "Tween Safe if have Items")
 local HOLD_HOP_ONLY_ITEMS = {
     "Library Key",
     "Hidden Key",
     "Flower 1",
     "Flower 2",
     "Flower 3",
+    "Fire Essence",
 }
 
 local VOLATILE_ITEMS = {}
@@ -471,6 +474,16 @@ local MODE_SHUTDOWN_TOGGLES = {
     "Auto Stats",
     "Kill Mob",
     "Auto Attack All Mob and Boss",
+    "Black Leg",
+    "Electro",
+    "Fishman Karate",
+    "Dragon Breath",
+    "SuperHuman",
+    "Death Step",
+    "Sharkman Karate",
+    "Electric Claw",
+    "Dragon Talon",
+    "God Human",
 }
 
 local function isBananaOptionsReady()
@@ -499,15 +512,16 @@ local function setBananaToggle(flagName, targetBool)
     local opt = type(opts) == "table" and opts[flagName] or nil
     if type(opt) ~= "table" then return false end
     local desired = (targetBool == true)
-    local cur = getBananaSetting(flagName)
-    if cur == desired and opt.value == desired then
+    local st = getgenv().Settings
+    local hasSavedKey = (type(st) == "table" and st[flagName] ~= nil)
+    if opt.value == desired and ((not hasSavedKey) or st[flagName] == desired) then
         return true
     end
     local fc = opt.FunctionCreate
     if type(fc) == "table" and type(fc.SetStage) == "function" then
         local ok = pcall(fc.SetStage, desired)
-        if type(getgenv().Settings) == "table" then
-            getgenv().Settings[flagName] = desired
+        if hasSavedKey then
+            st[flagName] = desired
         end
         return ok
     end
@@ -822,9 +836,14 @@ local Runtime = {
     HasGodhuman = false,
     GodhumanMastery = 0,
     StylesReadyCount = 0,
+    EquippedMelee = nil,
+    EquippedMeleeCanonical = nil,
+    EquippedMeleeMastery = 0,
     FocusMeleeName = "Melee",
     FocusMeleeMastery = 0,
     NextIncompleteStyle = nil,
+    DragonBreathMastery = 0,
+    HoldingFireEssence = false,
     HasSkullGuitar = false,
     SkullMastery = 0,
     HasCDK = false,
@@ -840,7 +859,12 @@ local Runtime = {
     CurrentMode = "INIT",
     BaseKaitunActive = false,
     ModeReason = "Bootstrapping",
-    LastStyleSwitchAt = 0,
+    EquipAttemptStyleId = nil,
+    EquipAttemptStart = 0,
+    StyleEquipCooldowns = {},
+    DragonTalonAttemptStart = 0,
+    DragonTalonRetryAfter = 0,
+    LastSeaTravelCallAt = 0,
 }
 
 local modeSwitchLock = false
@@ -969,11 +993,38 @@ local function SetFarmMode(targetMode, reason)
     -- Gentle drift correction if already in targetMode
     if Runtime.CurrentMode == targetMode then
         Runtime.ModeReason = reason or Runtime.ModeReason
+        setBananaToggle("Auto Load Script", false)
         enforceVolatileSafeGuard()
         if targetMode == "OFF" then
             if getBananaSetting("Start Farm") == true then
                 setBananaToggle("Start Farm", false)
                 stopBananaTween()
+            end
+        elseif targetMode == "EquipMelee" then
+            local shopFlag = Runtime.NextIncompleteStyle and Runtime.NextIncompleteStyle.shopFlag
+            if getBananaSetting("Start Farm") == true then setBananaToggle("Start Farm", false) end
+            if getBananaSetting("Farm Material") == true then setBananaToggle("Farm Material", false) end
+            if shopFlag then setBananaToggle(shopFlag, true) end
+        elseif targetMode == "UnlockDragonTalon" then
+            if getBananaSetting("Start Farm") == true then setBananaToggle("Start Farm", false) end
+            if getBananaSetting("Farm Material") == true then setBananaToggle("Farm Material", false) end
+            setBananaToggle("Dragon Talon", true)
+        elseif targetMode == "UnlockGodhuman" then
+            if getBananaSetting("Start Farm") == true then setBananaToggle("Start Farm", false) end
+            if getBananaSetting("Farm Material") == true then setBananaToggle("Farm Material", false) end
+            setBananaToggle("God Human", true)
+        elseif targetMode == "TravelSea2" then
+            if (os.clock() - Runtime.LastSeaTravelCallAt) >= 15 and canProceedWithServerChange("Travel Sea 2") then
+                Runtime.LastSeaTravelCallAt = os.clock()
+                getgenv().__KAITUN_TELEPORT_RESUME = true
+                triggerBananaButton("Teleport New World")
+            end
+        elseif targetMode == "TravelSea3" then
+            if (os.clock() - Runtime.LastSeaTravelCallAt) >= 15 and canProceedWithServerChange("Travel Sea 3") then
+                Runtime.LastSeaTravelCallAt = os.clock()
+                getgenv().__KAITUN_TELEPORT_RESUME = true
+                setBananaToggle("Auto Third World", true)
+                triggerBananaButton("Teleport Thid Sea")
             end
         elseif targetMode == "AuraFarm" then
             if getBananaSetting("Select Method Farm") ~= "Aura Farm" then
@@ -989,16 +1040,25 @@ local function SetFarmMode(targetMode, reason)
                 setBananaToggle("Start Farm", true)
             end
         elseif targetMode == "AutoBone" then
+            if getBananaSetting("Select Weapon") ~= "Melee" then
+                setBananaValue("Select Weapon", "Melee")
+            end
             if getBananaSetting("Select Method Farm") ~= "Farm Bones" then
                 setBananaValue("Select Method Farm", "Farm Bones")
             end
             if getBananaSetting("Auto Quest [Katakuri/Bone/Tyrant]") ~= true then
                 setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", true)
             end
+            if getBananaSetting("Auto Trade Bone") ~= true then
+                setBananaToggle("Auto Trade Bone", true)
+            end
             if getBananaSetting("Start Farm") ~= true then
                 setBananaToggle("Start Farm", true)
             end
         elseif targetMode == "AutoKatakuri" then
+            if getBananaSetting("Select Weapon") ~= "Melee" then
+                setBananaValue("Select Weapon", "Melee")
+            end
             if getBananaSetting("Select Method Farm") ~= "Farm Katakuri" then
                 setBananaValue("Select Method Farm", "Farm Katakuri")
             end
@@ -1057,6 +1117,7 @@ local function SetFarmMode(targetMode, reason)
         end
 
         -- Common headless combat baseline
+        setBananaToggle("Auto Load Script", false)
         setBananaValue("Select Weapon", "Melee")
         setBananaToggle("Auto Turn On Buso", true)
         setBananaToggle("Bring Mob", true)
@@ -1066,7 +1127,42 @@ local function SetFarmMode(targetMode, reason)
         setBananaToggle("Tween Safe if have Items", hasTweenSafeItem(Runtime.VolatileItems))
 
         -- STEP 3: SET NEW MODE PARAMETERS -> STEP 4: ENABLE MAIN TOGGLE
-        if targetMode == "AuraFarm" then
+        if targetMode == "EquipMelee" then
+            Runtime.BaseKaitunActive = false
+            local stTarget = Runtime.NextIncompleteStyle
+            Runtime.EquipAttemptStyleId = stTarget and stTarget.id or nil
+            Runtime.EquipAttemptStart = os.clock()
+            if stTarget and stTarget.shopFlag then
+                setBananaToggle(stTarget.shopFlag, true)
+            end
+
+        elseif targetMode == "UnlockDragonTalon" then
+            Runtime.BaseKaitunActive = false
+            Runtime.DragonTalonAttemptStart = os.clock()
+            setBananaToggle("Dragon Talon", true)
+
+        elseif targetMode == "UnlockGodhuman" then
+            Runtime.BaseKaitunActive = false
+            setBananaToggle("God Human", true)
+
+        elseif targetMode == "TravelSea2" then
+            Runtime.BaseKaitunActive = false
+            if canProceedWithServerChange("Travel Sea 2") then
+                Runtime.LastSeaTravelCallAt = os.clock()
+                getgenv().__KAITUN_TELEPORT_RESUME = true
+                triggerBananaButton("Teleport New World")
+            end
+
+        elseif targetMode == "TravelSea3" then
+            Runtime.BaseKaitunActive = false
+            if canProceedWithServerChange("Travel Sea 3") then
+                Runtime.LastSeaTravelCallAt = os.clock()
+                getgenv().__KAITUN_TELEPORT_RESUME = true
+                setBananaToggle("Auto Third World", true)
+                triggerBananaButton("Teleport Thid Sea")
+            end
+
+        elseif targetMode == "AuraFarm" then
             Runtime.BaseKaitunActive = false
             setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", false)
             setBananaValue("Distance Farm Aura", 300)
@@ -1130,8 +1226,6 @@ getgenv().SetFarmMode = SetFarmMode
 -- ============================================================================
 -- 7. MANUAL TAB CONTROLS (ALL ENGLISH • ENABLE KAITUN #1 • DISABLE RENDERING ON)
 -- ============================================================================
-local tForceAura, tForceBone, tForceKata
-
 -- #1 TOP OF MANUAL TAB: Master Enable Kaitun (Always ON at startup; forces hard stop when OFF)
 ui:AddManualToggle(
     "Enable Kaitun (Master Switch)",
@@ -1311,18 +1405,59 @@ renderExclusiveCoreStatus = function()
     local baseStr = Runtime.BaseKaitunActive and "ON" or "OFF"
     local mode = Runtime.CurrentMode
     local primaryText
+    local isAutonomousGH = st.AutoMasteryRouter and (Runtime.Level >= 1500) and (not Runtime.HasGodhuman)
 
     if not st.EnableKaitun or mode == "OFF" then
         primaryText = string.format("Lv. %d/%d | Mode: STOPPED (Master OFF) | Base Kaitun: OFF", Runtime.Level, Runtime.MaxGrindLevel)
-    elseif isSea3() and st.AutoMasteryRouter and (not Runtime.HasGodhuman) then
-        local holdStr = string.format("%s (%d/400)", tostring(Runtime.FocusMeleeName), tonumber(Runtime.FocusMeleeMastery) or 0)
-        if not Runtime.HasDragonTalon then
-            primaryText = string.format("Godhuman [Step 1: Fire Essence] | Mode: %s | Holding: %s | Base Kaitun: %s", tostring(mode), holdStr, baseStr)
+    elseif isAutonomousGH then
+        local heldName = Runtime.EquippedMelee or Runtime.FocusMeleeName or "Melee"
+        local heldMas = Runtime.EquippedMelee and Runtime.EquippedMeleeMastery or Runtime.FocusMeleeMastery or 0
+        local holdStr = string.format("%s (%d/400)", tostring(heldName), tonumber(heldMas) or 0)
+
+        if mode == "EquipMelee" and Runtime.NextIncompleteStyle then
+            primaryText = string.format(
+                "Godhuman [Equip <400 Melee] | Switching -> %s (%d/400) | Base Kaitun: %s",
+                Runtime.NextIncompleteStyle.display,
+                Runtime.NextIncompleteStyle.mastery,
+                baseStr
+            )
+        elseif not Runtime.HasDragonTalon then
+            local stepMode = (mode == "UnlockDragonTalon" and "Unlocking Dragon Talon")
+                or (mode == "TravelSea3" and "Travel -> Sea 3")
+                or tostring(mode)
+            primaryText = string.format(
+                "Godhuman [Step 1: Fire Essence] | Mode: %s | Holding: %s | Base Kaitun: %s",
+                stepMode,
+                holdStr,
+                baseStr
+            )
         elseif Runtime.MissingMaterial then
             local mm = Runtime.MissingMaterial
-            primaryText = string.format("Godhuman [Step 2: Material] | Farming: %s (%d/%d) | Holding: %s", mm.name, mm.have, mm.required, holdStr)
+            local actStr = (mode == "TravelSea2" and string.format("Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required))
+                or (mode == "TravelSea3" and string.format("Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required))
+                or string.format("Farming: %s (%d/%d)", mm.name, mm.have, mm.required)
+            primaryText = string.format(
+                "Godhuman [Step 2: Material] | %s | Holding: %s | Base Kaitun: %s",
+                actStr,
+                holdStr,
+                baseStr
+            )
+        elseif Runtime.StylesReadyCount < 9 then
+            local modeDesc = (mode == "AuraFarm" and "AuraFarm (300)") or tostring(mode)
+            primaryText = string.format(
+                "Godhuman [Step 3: Mastery %d/9] | Mode: %s | Holding: %s | Base Kaitun: %s",
+                tonumber(Runtime.StylesReadyCount) or 0,
+                modeDesc,
+                holdStr,
+                baseStr
+            )
         else
-            primaryText = string.format("Godhuman [Step 3: Mastery %d/9] | Mode: %s | Holding: %s | Base Kaitun: %s", tonumber(Runtime.StylesReadyCount) or 0, tostring(mode), holdStr, baseStr)
+            primaryText = string.format(
+                "Godhuman [Step 4: Buy Godhuman] | Mode: %s | Holding: %s | Base Kaitun: %s",
+                tostring(mode),
+                holdStr,
+                baseStr
+            )
         end
     else
         if not Runtime.HasGodhuman then
@@ -1363,7 +1498,7 @@ renderExclusiveCoreStatus = function()
         elseif mode == "Kaitun" then
             modePart = "Kaitun (Level / Progression)"
         else
-            modePart = "Initializing..."
+            modePart = tostring(mode)
         end
         primaryText = string.format("%s | Active: %s | Base Kaitun: %s", goalPart, modePart, baseStr)
     end
@@ -1376,7 +1511,7 @@ renderExclusiveCoreStatus = function()
         local volStr = hasVolatile and table.concat(Runtime.VolatileItems, ", ") or Runtime.HopAlertMessage
         primaryText = string.format("[HOLD HOP: %s] %s", volStr, primaryText)
         tone = "warn"
-    elseif mode == "AuraFarm" or mode == "AutoBone" or mode == "AutoKatakuri" or mode == "FarmMaterial" then
+    elseif mode ~= "Kaitun" and mode ~= "INIT" then
         tone = "ok"
     end
 
@@ -1429,12 +1564,145 @@ end
 -- ============================================================================
 -- 9. ROUTING ENGINE & LIVE TELEMETRY LOOP
 -- ============================================================================
+-- Sea-grouped Godhuman materials (Sea 3 materials first when in Sea 3; Sea 2 materials grouped together)
 local GODHUMAN_MATERIALS = {
-    { name = "Fish Tail",      required = 20 },
-    { name = "Magma Ore",      required = 20 },
-    { name = "Mystic Droplet", required = 10 },
-    { name = "Dragon Scale",   required = 10 },
+    { name = "Dragon Scale",   required = 10, sea = 3 },
+    { name = "Fish Tail",      required = 20, sea = 3 },
+    { name = "Mystic Droplet", required = 10, sea = 2 },
+    { name = "Magma Ore",      required = 20, sea = 2 },
 }
+
+local function getCurrentSeaNumber()
+    if isSea3() then return 3 end
+    if isSea2() then return 2 end
+    if isSea1() then return 1 end
+    return 0
+end
+
+local function selectNextMissingGodhumanMaterial(itemsTable)
+    local curSea = getCurrentSeaNumber()
+    local fallbackCrossSea = nil
+    for _, mat in ipairs(GODHUMAN_MATERIALS) do
+        local mItem = itemsTable[mat.name]
+        local have = (mItem and mItem.Owned and tonumber(mItem.Count)) or 0
+        if have < mat.required then
+            local entry = { name = mat.name, have = have, required = mat.required, sea = mat.sea }
+            if mat.sea == curSea then
+                return entry
+            elseif not fallbackCrossSea then
+                fallbackCrossSea = entry
+            end
+        end
+    end
+    return fallbackCrossSea
+end
+
+local function selectPriorityIncompleteStyle(styleMasteries, beli, frags, hasDragonTalon)
+    local now = os.clock()
+    local function isAvailable(id)
+        local cd = Runtime.StyleEquipCooldowns[id]
+        return (not cd) or (now >= cd)
+    end
+
+    -- Priority 0: During Step 1 (missing Dragon Talon), prioritize Dragon Breath (<400) so Uzoth can unlock Dragon Talon
+    if not hasDragonTalon then
+        local db = styleMasteries["Dragon Claw"]
+        if db and db.Mastery < 400 and (db.Owned or frags >= 1500) and isAvailable("Dragon Claw") then
+            return { id = "Dragon Claw", display = "Dragon Breath", mastery = db.Mastery, shopFlag = "Dragon Breath" }
+        end
+    end
+
+    -- Pass 1: Already owned fighting styles with Mastery < 400 (0 cost to equip)
+    for _, stInfo in ipairs(FIGHTING_STYLES) do
+        local sm = styleMasteries[stInfo.id]
+        if sm and sm.Owned and sm.Mastery < 400 and isAvailable(stInfo.id) then
+            return { id = stInfo.id, display = stInfo.display, mastery = sm.Mastery, shopFlag = stInfo.shopFlag }
+        end
+    end
+
+    -- Pass 2: Unowned V1 fighting styles affordable right now
+    local v1Costs = {
+        ["Black Leg"]      = { beli = 150000, frags = 0 },
+        ["Electro"]        = { beli = 500000, frags = 0 },
+        ["Fishman Karate"] = { beli = 750000, frags = 0 },
+        ["Dragon Claw"]    = { beli = 0,      frags = 1500 },
+    }
+    for _, stInfo in ipairs(FIGHTING_STYLES) do
+        if stInfo.v1 then
+            local sm = styleMasteries[stInfo.id]
+            local c = v1Costs[stInfo.id]
+            if sm and (not sm.Owned) and c and beli >= c.beli and frags >= c.frags and isAvailable(stInfo.id) then
+                return { id = stInfo.id, display = stInfo.display, mastery = 0, shopFlag = stInfo.shopFlag }
+            end
+        end
+    end
+
+    -- Pass 3: Unowned V2 fighting styles whose V1 Mastery & currency requirements are satisfied
+    local allV1At300 = true
+    for _, id in ipairs({ "Black Leg", "Electro", "Fishman Karate", "Dragon Claw" }) do
+        local sm = styleMasteries[id]
+        if not (sm and sm.Owned and sm.Mastery >= 300) then
+            allV1At300 = false
+            break
+        end
+    end
+    if allV1At300 and not (styleMasteries["Superhuman"] and styleMasteries["Superhuman"].Owned) and beli >= 3000000 and isAvailable("Superhuman") then
+        return { id = "Superhuman", display = "Superhuman", mastery = 0, shopFlag = "SuperHuman" }
+    end
+    if (styleMasteries["Electro"] and styleMasteries["Electro"].Mastery >= 400)
+        and not (styleMasteries["Electric Claw"] and styleMasteries["Electric Claw"].Owned)
+        and isSea3() and beli >= 3000000 and frags >= 5000 and isAvailable("Electric Claw") then
+        return { id = "Electric Claw", display = "Electric Claw", mastery = 0, shopFlag = "Electric Claw" }
+    end
+    if (styleMasteries["Black Leg"] and styleMasteries["Black Leg"].Mastery >= 400)
+        and not (styleMasteries["Death Step"] and styleMasteries["Death Step"].Owned)
+        and beli >= 2500000 and frags >= 5000 and isAvailable("Death Step") then
+        return { id = "Death Step", display = "Death Step", mastery = 0, shopFlag = "Death Step" }
+    end
+    if (styleMasteries["Fishman Karate"] and styleMasteries["Fishman Karate"].Mastery >= 400)
+        and not (styleMasteries["Sharkman Karate"] and styleMasteries["Sharkman Karate"].Owned)
+        and beli >= 2500000 and frags >= 5000 and isAvailable("Sharkman Karate") then
+        return { id = "Sharkman Karate", display = "Sharkman Karate", mastery = 0, shopFlag = "Sharkman Karate" }
+    end
+
+    return nil
+end
+
+local function updateModeTimeouts()
+    local now = os.clock()
+    if Runtime.CurrentMode == "EquipMelee" and Runtime.EquipAttemptStyleId then
+        if Runtime.EquippedMeleeCanonical == Runtime.EquipAttemptStyleId then
+            Runtime.EquipAttemptStyleId = nil
+        elseif (now - Runtime.EquipAttemptStart) > 75 then
+            Runtime.StyleEquipCooldowns[Runtime.EquipAttemptStyleId] = now + 300
+            warn("[KaitunLevel] EquipMelee timeout for " .. tostring(Runtime.EquipAttemptStyleId) .. " — cooling down 300s.")
+            Runtime.EquipAttemptStyleId = nil
+        end
+    elseif Runtime.CurrentMode == "UnlockDragonTalon" then
+        if Runtime.HasDragonTalon then
+            Runtime.DragonTalonRetryAfter = 0
+        elseif (not Runtime.HoldingFireEssence) and (now - Runtime.DragonTalonAttemptStart) > 60 then
+            Runtime.DragonTalonRetryAfter = now + 180
+        end
+    end
+end
+
+local function needsIncompleteMeleeEquip()
+    local st = getgenv().KaitunState
+    if not st.AutoGodhuman or Runtime.HasGodhuman then return false end
+    local target = Runtime.NextIncompleteStyle
+    if not target then return false end
+
+    -- Always hold Dragon Breath first during Step 1 if Dragon Breath is < 400
+    if (not Runtime.HasDragonTalon) and target.id == "Dragon Claw" and Runtime.EquippedMeleeCanonical ~= "Dragon Claw" then
+        return true
+    end
+    -- If holding no melee or holding a melee already >= 400 Mastery, switch to incomplete melee
+    if (not Runtime.EquippedMelee) or (Runtime.EquippedMeleeMastery >= 400 and Runtime.EquippedMeleeCanonical ~= target.id) then
+        return true
+    end
+    return false
+end
 
 local function chooseDesiredMode()
     local st = getgenv().KaitunState
@@ -1442,15 +1710,56 @@ local function chooseDesiredMode()
         return "OFF", "Master Switch OFF"
     end
 
-    -- Autonomous Sea 3 Godhuman Material-First Routing (100% Automatic)
-    -- Order: Step 1 (Dragon Talon / Fire Essence) -> Step 2 (Godhuman Materials) -> Step 3 (Mastery) -> Step 4 (Buy Godhuman)
-    if isSea3() and st.AutoMasteryRouter and (not Runtime.HasGodhuman) then
+    -- Autonomous Godhuman Material-First Routing (100% Automatic for Sea 3 accounts Lv >= 1500)
+    -- Order: Hold <400 Melee -> Step 1 (Dragon Talon / Fire Essence) -> Step 2 (Materials) -> Step 3 (Mastery) -> Step 4 (Buy GH)
+    if st.AutoMasteryRouter and (Runtime.Level >= 1500) and (not Runtime.HasGodhuman) then
+        -- 1) Step 1: Unlock Dragon Talon (Fire Essence RNG + Uzoth)
         if not Runtime.HasDragonTalon then
-            return "AutoBone", "Step 1: Fire Essence (Dragon Talon)"
-        elseif Runtime.MissingMaterial then
+            if not isSea3() then
+                if canProceedWithServerChange("Travel Sea 3 for Dragon Talon") then
+                    return "TravelSea3", "Step 1: Travel Sea 3 (Fire Essence / Dragon Talon)"
+                end
+            end
+            if needsIncompleteMeleeEquip() then
+                return "EquipMelee", "Step 1: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
+            end
+            local canTryUzoth = Runtime.HoldingFireEssence
+                or (Runtime.DragonBreathMastery >= 400 and Runtime.Beli >= 3000000 and Runtime.Fragments >= 5000 and os.clock() >= Runtime.DragonTalonRetryAfter)
+            if canTryUzoth then
+                return "UnlockDragonTalon", "Step 1: Unlocking Dragon Talon at Uzoth"
+            end
+            return "AutoBone", "Step 1: Fire Essence (AutoBone + Trade)"
+        end
+
+        -- 2) Step 2: Farm All 4 Godhuman Materials (20 Fish Tail, 20 Magma Ore, 10 Mystic Droplet, 10 Dragon Scale)
+        if Runtime.MissingMaterial then
             local mm = Runtime.MissingMaterial
+            local curSea = getCurrentSeaNumber()
+            if mm.sea ~= curSea then
+                if mm.sea == 2 and canProceedWithServerChange("Travel Sea 2 for " .. mm.name) then
+                    return "TravelSea2", string.format("Step 2: Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                elseif mm.sea == 3 and canProceedWithServerChange("Travel Sea 3 for " .. mm.name) then
+                    return "TravelSea3", string.format("Step 2: Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                end
+            end
+            if needsIncompleteMeleeEquip() then
+                return "EquipMelee", "Step 2: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
+            end
             return "FarmMaterial", string.format("Step 2: Material %s (%d/%d)", mm.name, mm.have, mm.required)
-        elseif Runtime.StylesReadyCount < 9 then
+        end
+
+        -- Return to Sea 3 once all cross-sea materials are finished
+        if not isSea3() then
+            if canProceedWithServerChange("Return to Sea 3 for Mastery/Godhuman") then
+                return "TravelSea3", "Step 3: Return to Sea 3"
+            end
+        end
+
+        -- 3) Step 3: Finish Remaining < 400 Mastery Across All 9 Styles
+        if Runtime.StylesReadyCount < 9 then
+            if needsIncompleteMeleeEquip() then
+                return "EquipMelee", "Step 3: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
+            end
             if Runtime.Level < Runtime.MaxGrindLevel then
                 return "AuraFarm", string.format("Step 3: Mastery (Lv %d<%d -> Aura Farm 300)", Runtime.Level, Runtime.MaxGrindLevel)
             elseif Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident) then
@@ -1459,38 +1768,15 @@ local function chooseDesiredMode()
                 return "AutoBone", "Step 3: Mastery (Max Lv -> AutoBone)"
             end
         end
+
+        -- 4) Step 4: All 9 Styles >= 400 + All Materials Ready -> Farm Missing Currency or Buy Godhuman
+        if Runtime.Beli < 5000000 or Runtime.Fragments < 5000 then
+            return "AutoBone", "Step 4: Farming Beli/Fragments for Godhuman"
+        end
+        return "UnlockGodhuman", "Step 4: Buying Godhuman at Ancient Monk"
     end
 
     return "Kaitun", "Standard Kaitun Progression"
-end
-
-local function maybeRotateFightingStyle()
-    local st = getgenv().KaitunState
-    if not st.EnableKaitun or not st.AutoGodhuman or Runtime.HasGodhuman then return end
-    if not isBananaOptionsReady() then return end
-    if (os.clock() - Runtime.LastStyleSwitchAt) < 25 then return end
-
-    -- If all 9 required styles >= 400 Mastery and currencies ready, trigger God Human unlock
-    if Runtime.StylesReadyCount >= 9 and isSea3() and Runtime.Level >= 1500 and Runtime.Beli >= 5000000 and Runtime.Fragments >= 5000 then
-        Runtime.LastStyleSwitchAt = os.clock()
-        setBananaToggle("God Human", true)
-        task.delay(1.0, function()
-            setBananaToggle("God Human", false)
-        end)
-        return
-    end
-
-    -- If currently equipped melee already hit >= 400 Mastery, rotate to next owned/available style < 400
-    if Runtime.EquippedMelee and Runtime.EquippedMeleeMastery >= 400 and Runtime.NextIncompleteStyle then
-        local targetShopFlag = Runtime.NextIncompleteStyle.shopFlag
-        if targetShopFlag then
-            Runtime.LastStyleSwitchAt = os.clock()
-            setBananaToggle(targetShopFlag, true)
-            task.delay(1.0, function()
-                setBananaToggle(targetShopFlag, false)
-            end)
-        end
-    end
 end
 
 task.spawn(function()
@@ -1591,18 +1877,29 @@ task.spawn(function()
             local kabuchaOwned = (snap.Items["Kabucha"] and snap.Items["Kabucha"].Owned == true) or false
 
             local dtData = snap.Melees["Dragon Talon"]
-            Runtime.HasDragonTalon = (dtData and dtData.Owned == true) or false
+            local hasDT = (dtData and dtData.Owned == true) or false
+            Runtime.HasDragonTalon = hasDT
+            Runtime.DragonBreathMastery = (styleMasteries["Dragon Claw"] and styleMasteries["Dragon Claw"].Mastery) or 0
 
-            local missingMat = nil
-            for _, mat in ipairs(GODHUMAN_MATERIALS) do
-                local mItem = snap.Items[mat.name]
-                local have = (mItem and mItem.Owned and tonumber(mItem.Count)) or 0
-                if have < mat.required then
-                    missingMat = { name = mat.name, have = have, required = mat.required }
+            local hasFE = false
+            for _, vName in ipairs(snap.VolatileList) do
+                if vName == "Fire Essence" then
+                    hasFE = true
                     break
                 end
             end
-            Runtime.MissingMaterial = missingMat
+            Runtime.HoldingFireEssence = hasFE
+
+            nextIncomplete = selectPriorityIncompleteStyle(styleMasteries, beli, frags, hasDT)
+            if snap.EquippedMelee then
+                focusName = snap.EquippedMelee
+                focusMas = snap.EquippedMeleeMastery
+            elseif nextIncomplete then
+                focusName = nextIncomplete.display
+                focusMas = nextIncomplete.mastery
+            end
+
+            Runtime.MissingMaterial = selectNextMissingGodhumanMaterial(snap.Items)
 
             Runtime.Level = lvl
             Runtime.Beli = beli
@@ -1618,6 +1915,7 @@ task.spawn(function()
             Runtime.GodhumanMastery = ghMas
             Runtime.StylesReadyCount = hasGH and 9 or readyCount
             Runtime.EquippedMelee = snap.EquippedMelee
+            Runtime.EquippedMeleeCanonical = snap.EquippedMelee and (STYLE_ALIAS_TO_CANONICAL[snap.EquippedMelee] or snap.EquippedMelee) or nil
             Runtime.EquippedMeleeMastery = snap.EquippedMeleeMastery
             Runtime.FocusMeleeName = focusName
             Runtime.FocusMeleeMastery = focusMas
@@ -1682,9 +1980,9 @@ task.spawn(function()
             iHallow:Set(hallowOwned, hallowOwned and "Hallow Scythe: Owned" or "Hallow Scythe: Missing")
             iKabucha:Set(kabuchaOwned, kabuchaOwned and "Kabucha: Owned" or "Kabucha: Missing")
 
-            -- Execute State-Machine Routing & Style Rotation
+            -- Execute Autonomous State-Machine Routing
             if isBananaOptionsReady() then
-                maybeRotateFightingStyle()
+                updateModeTimeouts()
                 local desiredMode, desiredReason = chooseDesiredMode()
                 SetFarmMode(desiredMode, desiredReason)
             end

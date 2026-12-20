@@ -47,23 +47,38 @@
 
 ---
 
-## 3. Optimal Sea 3 Routing Decision Tree (`Kaitun Level` Orchestrator)
+## 3. Optimal Sea 3 Routing Decision Tree (Material-First Godhuman Order)
+
+While executing **any** Godhuman step below, the orchestrator strictly enforces **< 400 Mastery Melee Discipline**: if the currently equipped Melee is already `>= 400 Mastery` (or during Step 1 if `Dragon Breath` is `< 400` and not equipped), it enters the mutually-exclusive `"EquipMelee"` mode (`Start Farm = OFF`, `Farm Material = OFF`, `Fighting Shop` toggle `ON`) until the `< 400 Mastery` style is equipped in `Backpack` / `Character` so zero passive Mastery XP is wasted.
+
+1. **Step 1 — Unlock `Dragon Talon` (`Fire Essence` RNG First):**
+   - Because `Fire Essence` from Death King Bone Gacha is pure RNG, **never defer it**: run `SetFarmMode("AutoBone")` (`Auto Trade Bone = true`) first while holding `Dragon Breath` (until `400 Mastery`) or the next `< 400 Mastery` Melee.
+   - The moment `Fire Essence` drops (`HOLD_HOP_ONLY_ITEMS` locks all 21 hop toggles without enabling `Tween Safe`), or `Dragon Breath >= 400` + `$3M` + `5,000 Frags` are ready, switch to `"UnlockDragonTalon"` (`Options["Dragon Talon"] = true`) to turn in `Fire Essence` at Uzoth and unlock `Dragon Talon`.
+2. **Step 2 — Farm All 4 Godhuman Materials (Sea-Grouped Before Pure Mastery):**
+   - Sea 3 materials first while in Sea 3 (`10x Dragon Scale` at Hydra Island, `20x Fish Tail` at Floating Turtle), then a single Sea 2 trip via Banana's `"Teleport New World"` callback for Sea 2 materials (`10x Mystic Droplet` at Forgotten Island, `20x Magma Ore` at Hot and Cold), then return to Sea 3 via `"Teleport Thid Sea"` — holding a `< 400 Mastery` Melee throughout every kill.
+3. **Step 3 — Finish Remaining Melee Mastery (`StylesReadyCount < 9`):**
+   - `Level < 2,800` -> `SetFarmMode("AuraFarm")` (`Select Method Farm = "Aura Farm"`, `Distance Farm Aura = 300`).
+   - `Level >= 2,800` -> missing `Mirror Fractal` or `Spikey Trident` -> `SetFarmMode("AutoKatakuri")`; otherwise -> `SetFarmMode("AutoBone")`.
+4. **Step 4 — Buy `Godhuman`:**
+   - Once all 9 styles `>= 400 Mastery` and all 4 materials are complete, farm any remaining currency (`5M Beli` / `5K Fragments`) via `"AutoBone"` and switch to `"UnlockGodhuman"` (`Options["God Human"] = true`).
 
 ```mermaid
 flowchart TD
     Tick["Orchestrator Tick (Every 3s)"] --> MasterCheck{"Enable Kaitun == ON?"}
     MasterCheck -->|"OFF"| HardStop["SetFarmMode('OFF') + Stop Tween"]
-    MasterCheck -->|"ON"| VolatileCheck{"Holding Volatile Item?\n(Chalice / Fist / Key / Flower)"}
-    VolatileCheck -->|"YES"| LockHops["Disable All 20 Hop Toggles + Hold Hop Alert"]
-    VolatileCheck -->|"NO"| UnlockHops["Normal Priority Evaluation"]
-    LockHops --> PriorityEval
-    UnlockHops --> PriorityEval{"Sea 3 & Missing Godhuman\n(< 9 Styles at 400 Mas)?"}
-    PriorityEval -->|"YES: Level < 2800"| EquipStyle1["Select Next Incomplete Melee (<400 Mas)"]
-    EquipStyle1 --> AuraMode["SetFarmMode('AuraFarm')\nMethod='Aura Farm', Dist=300, Weapon='Melee'"]
-    PriorityEval -->|"YES: Level >= 2800"| CheckKata{"Missing Mirror Fractal\nor Spikey Trident?"}
-    CheckKata -->|"YES"| KataMode["SetFarmMode('AutoKatakuri')\nMethod='Farm Katakuri' + Auto Quest + Dough King"]
-    CheckKata -->|"NO"| BoneMode["SetFarmMode('AutoBone')\nMethod='Farm Bones' + Auto Quest + Auto Trade Bone"]
-    PriorityEval -->|"NO (Godhuman Done or Sea 1/2)"| KaitunMode["SetFarmMode('Kaitun')\nWorld Progression + Rip Indra / Mirage / CDK / Skull Guitar"]
+    MasterCheck -->|"ON"| VolatileCheck{"Holding Volatile Item?\n(Chalice / Fist / Key / Flower / Fire Essence)"}
+    VolatileCheck -->|"YES"| LockHops["Lock All 21 Hop Toggles + Hold Hop Alert\n(Tween Safe ONLY for Chalice / Fist)"]
+    VolatileCheck -->|"NO"| EvalGH
+    LockHops --> EvalGH{"Lv >= 1500 & Missing Godhuman?"}
+    EvalGH -->|"Step 1: Missing Dragon Talon"| Step1["Hold <400 Melee -> SetFarmMode('AutoBone')\n+ Auto Trade Bone -> UnlockDragonTalon"]
+    EvalGH -->|"Step 2: Missing GH Materials"| Step2["Sea-Match (TravelSea2 / TravelSea3) ->\nHold <400 Melee -> SetFarmMode('FarmMaterial')"]
+    EvalGH -->|"Step 3: Styles < 9 at 400 Mas"| Step3{"Level < 2800?"}
+    Step3 -->|"YES"| AuraMode["Hold <400 Melee -> SetFarmMode('AuraFarm')\nMethod='Aura Farm', Dist=300"]
+    Step3 -->|"NO (Lv >= 2800)"| CheckKata{"Missing Mirror Fractal\nor Spikey Trident?"}
+    CheckKata -->|"YES"| KataMode["Hold <400 Melee -> SetFarmMode('AutoKatakuri')"]
+    CheckKata -->|"NO"| BoneMode["Hold <400 Melee -> SetFarmMode('AutoBone')"]
+    EvalGH -->|"Step 4: 9/9 Mas + Mats Ready"| BuyGH["SetFarmMode('UnlockGodhuman')"]
+    EvalGH -->|"NO (Godhuman Owned / Lv < 1500)"| KaitunMode["SetFarmMode('Kaitun')\nWorld Progression + Rip Indra / Mirage / CDK / SG"]
 ```
 
 ---
