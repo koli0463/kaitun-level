@@ -19,6 +19,14 @@ local HttpService = game:GetService("HttpService")
 
 local lp = Players.LocalPlayer
 
+local mySessionId = os.clock() + math.random()
+getgenv().__KAITUN_SESSION_ID = mySessionId
+
+local function isSessionAlive(uiObj)
+    return getgenv().__KAITUN_SESSION_ID == mySessionId
+        and uiObj and uiObj.ScreenGui and uiObj.ScreenGui.Parent ~= nil
+end
+
 -- ============================================================================
 -- 0. ZERO-FRAME HEADLESS BLOCKING OF ORIGINAL BANANA CAT HUB V2 UI
 -- ============================================================================
@@ -402,6 +410,8 @@ local MODE_SHUTDOWN_TOGGLES = {
     "Hop Server [Trial Or Pull Lever]",
     "Auto Upgrade Race V2-V3",
     "Auto Trade Bone",
+    "Buy Blox Fruit Sniper Shop",
+    "Auto Stats",
     "Kill Mob",
     "Auto Attack All Mob and Boss",
 }
@@ -774,6 +784,7 @@ local Runtime = {
 }
 
 local modeSwitchLock = false
+local renderExclusiveCoreStatus
 
 local function enforceVolatileSafeGuard()
     local volList = scanLiveVolatileTools()
@@ -807,15 +818,42 @@ local function canProceedWithServerChange(actionName)
     return true
 end
 
+local DEFAULT_SNIPER_FRUITS = {
+    ["Kitsune-Kitsune"] = true,
+    ["Dragon-Dragon"] = true,
+    ["Lightning-Lightning"] = true,
+    ["Rumble-Rumble"] = true,
+    ["Control-Control"] = true,
+    ["Venom-Venom"] = true,
+    ["Portal-Portal"] = true,
+    ["Buddha-Buddha"] = true,
+}
+
+local DEFAULT_SELECT_STATS = {
+    ["Melee"] = true,
+    ["Defense"] = true,
+}
+
+local function ensureMultiToggleDefaults()
+    if type(getgenv().Settings) ~= "table" then return end
+    if type(getgenv().Settings["Blox Fruit Sniper Shop"]) ~= "table" then
+        getgenv().Settings["Blox Fruit Sniper Shop"] = DEFAULT_SNIPER_FRUITS
+    end
+    if type(getgenv().Settings["Select Stats"]) ~= "table" then
+        getgenv().Settings["Select Stats"] = DEFAULT_SELECT_STATS
+    end
+end
+
 local function applyKaitunProgressionFlags()
     local st = getgenv().KaitunState
     local hasVolatile = (#Runtime.VolatileItems > 0)
 
+    ensureMultiToggleDefaults()
     setBananaToggle("Auto Stats", true)
     setBananaToggle("Auto New World", isSea1())
     setBananaToggle("Auto Third World", isSea2())
     setBananaToggle("Auto Store Fruit", true)
-    setBananaToggle("Buy Blox Fruit Sniper Shop", st.AutoBuyFruits == true)
+    setBananaToggle("Buy Blox Fruit Sniper Shop", (st.AutoBuyFruits == true) and (type(getgenv().Settings) == "table" and type(getgenv().Settings["Blox Fruit Sniper Shop"]) == "table"))
 
     local wantRace = (st.AutoRaceV3 == true) and (not Runtime.IsV3) and (isSea2() or isSea3())
     setBananaToggle("Auto Upgrade Race V2-V3", wantRace)
@@ -984,6 +1022,9 @@ local function SetFarmMode(targetMode, reason)
         warn("[KaitunLevel] SetFarmMode error:", tostring(errSwitch))
     end
     modeSwitchLock = false
+    if renderExclusiveCoreStatus then
+        pcall(renderExclusiveCoreStatus)
+    end
     return okSwitch
 end
 
@@ -1220,7 +1261,7 @@ local function formatCompactNumber(n)
     return tostring(math.floor(num))
 end
 
-local function renderExclusiveCoreStatus()
+renderExclusiveCoreStatus = function()
     local st = getgenv().KaitunState
     local hasVolatile = (#Runtime.VolatileItems > 0)
 
@@ -1387,7 +1428,7 @@ local function maybeRotateFightingStyle()
 end
 
 task.spawn(function()
-    while ui.ScreenGui and ui.ScreenGui.Parent do
+    while isSessionAlive(ui) do
         pcall(function()
             -- Keep all Banana GUIs strictly hidden every cycle
             for _, root in ipairs({ (gethui and gethui()), CoreGui, lp:FindFirstChild("PlayerGui") }) do
@@ -1580,7 +1621,7 @@ end)
 task.spawn(function()
     local req = request or http_request or (syn and syn.request)
     if not req then return end
-    while ui.ScreenGui and ui.ScreenGui.Parent do
+    while isSessionAlive(ui) do
         task.wait(300)
         if getgenv().KaitunState and getgenv().KaitunState.WebhookEnabled and getgenv().KaitunState.WebhookUrl ~= "" then
             pcall(function()
@@ -1732,7 +1773,7 @@ task.spawn(function()
         end
     end)
 
-    while ui.ScreenGui and ui.ScreenGui.Parent do
+    while isSessionAlive(ui) do
         task.wait(2)
         if getgenv().KaitunState and getgenv().KaitunState.Tracker then
             if isSea2() then
