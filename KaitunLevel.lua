@@ -328,14 +328,33 @@ blackFrame.BorderSizePixel = 0
 blackFrame.Parent = blackGui
 
 local blackLbl = Instance.new("TextLabel")
-blackLbl.Size = UDim2.new(1, 0, 0, 60)
-blackLbl.Position = UDim2.new(0, 0, 0.5, -30)
+blackLbl.Size = UDim2.new(1, 0, 0, 64)
+blackLbl.Position = UDim2.new(0, 0, 0.5, -32)
 blackLbl.BackgroundTransparency = 1
-blackLbl.Font = Enum.Font.GothamBold
-blackLbl.TextSize = 28
-blackLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
-blackLbl.Text = "Kaitun Lizzarx"
+blackLbl.Font = Enum.Font.GothamBlack
+blackLbl.TextSize = 32
+blackLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+blackLbl.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
+blackLbl.TextStrokeTransparency = 0.82
+blackLbl.Text = ""
 blackLbl.Parent = blackFrame
+
+-- CS2 HvH-style white highlight shimmer + glow
+local blackGlow = Instance.new("UIStroke")
+blackGlow.Color = Color3.fromRGB(255, 255, 255)
+blackGlow.Thickness = 0.8
+blackGlow.Transparency = 0.65
+blackGlow.Parent = blackLbl
+
+local blackGrad = Instance.new("UIGradient")
+blackGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(190, 195, 205)),
+    ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 195, 205)),
+})
+blackGrad.Offset = Vector2.new(-1, 0)
+blackGrad.Parent = blackLbl
 
 local function applyDisableRendering(isDisabled)
     local flag = (isDisabled == true)
@@ -346,6 +365,58 @@ local function applyDisableRendering(isDisabled)
 end
 
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
+
+-- CS2 HvH-style typing & erasing animation loop ("Kaitun Lizzarx ...")
+task.spawn(function()
+    local targetText = "Kaitun Lizzarx"
+    local textLen = #targetText
+    local cursorOn = true
+    local gradOffset = -1.0
+    local function stepWait(dt)
+        local t = 0
+        while t < dt and blackGui.Parent do
+            gradOffset = gradOffset + 0.06
+            if gradOffset > 1.2 then gradOffset = -1.2 end
+            blackGrad.Offset = Vector2.new(gradOffset, 0)
+            local slice = math.min(0.04, dt - t)
+            task.wait(slice)
+            t = t + slice
+        end
+    end
+    while blackGui.Parent do
+        if not blackGui.Enabled then
+            task.wait(0.35)
+        else
+            -- Type forward
+            for i = 1, textLen do
+                if not blackGui.Parent or not blackGui.Enabled then break end
+                blackLbl.Text = string.sub(targetText, 1, i) .. "|"
+                stepWait(0.11)
+            end
+            -- Hold with blinking cursor + white highlight sweep
+            for _ = 1, 6 do
+                if not blackGui.Parent or not blackGui.Enabled then break end
+                cursorOn = not cursorOn
+                blackLbl.Text = targetText .. (cursorOn and "|" or " ")
+                stepWait(0.28)
+            end
+            -- Erase backward
+            for i = textLen - 1, 0, -1 do
+                if not blackGui.Parent or not blackGui.Enabled then break end
+                local sub = string.sub(targetText, 1, i)
+                blackLbl.Text = (i == 0) and "|" or (sub .. "|")
+                stepWait(0.07)
+            end
+            -- Brief pause before re-typing
+            for _ = 1, 2 do
+                if not blackGui.Parent or not blackGui.Enabled then break end
+                cursorOn = not cursorOn
+                blackLbl.Text = cursorOn and "|" or ""
+                stepWait(0.22)
+            end
+        end
+    end
+end)
 
 -- ============================================================================
 -- 3. SHOWING TAB CARDS (CORE HERO + MELEE MASTERY, ECONOMY & STASH GRID)
