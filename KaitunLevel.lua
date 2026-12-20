@@ -327,22 +327,23 @@ blackFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 blackFrame.BorderSizePixel = 0
 blackFrame.Parent = blackGui
 
--- Lightweight Zero-Impact Snow Container (behind text, fixed pooled frames)
+-- Lightweight Zero-Impact Snow Container (confined to Kaitun Lizzarx text area)
 local snowFrame = Instance.new("Frame")
-snowFrame.Size = UDim2.fromScale(1, 1)
+snowFrame.Size = UDim2.fromOffset(380, 130)
+snowFrame.Position = UDim2.new(0.5, -190, 0.5, -65)
 snowFrame.BackgroundTransparency = 1
 snowFrame.ClipsDescendants = true
 snowFrame.ZIndex = 1
 snowFrame.Parent = blackFrame
 
-local SNOW_COUNT = 26
+local SNOW_COUNT = 22
 local snowflakes = {}
 for i = 1, SNOW_COUNT do
     local sz = math.random(2, 4)
     local flake = Instance.new("Frame")
     flake.Size = UDim2.fromOffset(sz, sz)
     flake.BackgroundColor3 = (i % 3 == 0) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(186, 230, 253)
-    flake.BackgroundTransparency = math.random(35, 70) / 100
+    flake.BackgroundTransparency = math.random(30, 68) / 100
     flake.BorderSizePixel = 0
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(1, 0)
@@ -355,8 +356,8 @@ for i = 1, SNOW_COUNT do
         obj = flake,
         x = x,
         y = y,
-        speedY = math.random(4, 11) / 1000,
-        driftX = math.random(-3, 3) / 10000,
+        speedY = math.random(12, 26) / 1000,
+        driftX = math.random(-5, 5) / 10000,
         phase = math.random() * 6.28,
     }
 end
@@ -405,7 +406,7 @@ applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
 -- Single combined low-frequency loop (typing + white shimmer + pooled snow)
 task.spawn(function()
-    local targetText = "Kaitun Lizzarx"
+    local targetText = "Kaitun Lizzarx..."
     local textLen = #targetText
     local cursorOn = true
     local gradOffset = -1.0
