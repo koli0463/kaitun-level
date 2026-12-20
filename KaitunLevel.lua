@@ -832,6 +832,9 @@ local Runtime = {
     HasSpikeyTrident = false,
     HasHallowScythe = false,
     HasKabucha = false,
+    HasDragonTalon = false,
+    MissingMaterial = nil,
+    GodhumanStep = "",
     VolatileItems = {},
     HopAlertMessage = "",
     CurrentMode = "INIT",
@@ -1005,6 +1008,20 @@ local function SetFarmMode(targetMode, reason)
             if getBananaSetting("Start Farm") ~= true then
                 setBananaToggle("Start Farm", true)
             end
+        elseif targetMode == "FarmMaterial" then
+            local matName = Runtime.MissingMaterial and Runtime.MissingMaterial.name or nil
+            if getBananaSetting("Select Weapon") ~= "Melee" then
+                setBananaValue("Select Weapon", "Melee")
+            end
+            if matName and getBananaSetting("Select Material") ~= matName then
+                setBananaValue("Select Material", matName)
+            end
+            if getBananaSetting("Farm Material") ~= true then
+                setBananaToggle("Farm Material", true)
+            end
+            if getBananaSetting("Start Farm") == true then
+                setBananaToggle("Start Farm", false)
+            end
         elseif targetMode == "Kaitun" then
             applyKaitunProgressionFlags()
             local shouldLevelFarm = (getgenv().KaitunState.IdleFarmLevel == true) and (Runtime.Level < Runtime.MaxGrindLevel)
@@ -1075,6 +1092,15 @@ local function SetFarmMode(targetMode, reason)
             task.wait(0.15)
             setBananaToggle("Start Farm", true)
 
+        elseif targetMode == "FarmMaterial" then
+            Runtime.BaseKaitunActive = false
+            local matName = Runtime.MissingMaterial and Runtime.MissingMaterial.name or "Dragon Scale"
+            setBananaToggle("Start Farm", false)
+            setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", false)
+            setBananaValue("Select Material", matName)
+            task.wait(0.15)
+            setBananaToggle("Farm Material", true)
+
         elseif targetMode == "Kaitun" then
             Runtime.BaseKaitunActive = true
             setBananaValue("Select Method Farm", "Level Farm")
@@ -1130,68 +1156,13 @@ ui:AddManualToggle(
     end
 )
 
--- #3 Automatic Sea 3 Mastery & Mode Router
+-- #3 Automatic Sea 3 Godhuman Material-First & Mode Router (100% Autonomous)
 ui:AddManualToggle(
     "Auto Mastery & Mode Router (Sea 3)",
-    "Missing Godhuman: Lv < Max -> Aura Farm (300) | Lv == Max -> AutoKatakuri / AutoBone.",
+    "Autonomous order: Dragon Talon (Bones) -> Godhuman Materials -> Mastery (Aura/Kata/Bone).",
     getgenv().KaitunState.AutoMasteryRouter,
     function(v)
         getgenv().KaitunState.AutoMasteryRouter = v
-    end
-)
-
--- #4 Manual Mode Overrides (Mutually Exclusive)
-tForceAura = ui:AddManualToggle(
-    "Force Aura Farm (Radius 300)",
-    "Lock Select Method Farm = 'Aura Farm' (Distance: 300) and turn Base Kaitun OFF.",
-    getgenv().KaitunState.ForceAuraFarm,
-    function(v)
-        getgenv().KaitunState.ForceAuraFarm = v
-        if v then
-            getgenv().KaitunState.ForceAutoBone = false
-            getgenv().KaitunState.ForceAutoKatakuri = false
-            if tForceBone then tForceBone:Set(false, true) end
-            if tForceKata then tForceKata:Set(false, true) end
-            if getgenv().KaitunState.EnableKaitun then
-                SetFarmMode("AuraFarm", "Manual Force Aura Farm")
-            end
-        end
-    end
-)
-
-tForceBone = ui:AddManualToggle(
-    "Force AutoBone (Haunted Castle)",
-    "Lock Select Method Farm = 'Farm Bones' + Auto Quest + Auto Trade Bone (Base Kaitun OFF).",
-    getgenv().KaitunState.ForceAutoBone,
-    function(v)
-        getgenv().KaitunState.ForceAutoBone = v
-        if v then
-            getgenv().KaitunState.ForceAuraFarm = false
-            getgenv().KaitunState.ForceAutoKatakuri = false
-            if tForceAura then tForceAura:Set(false, true) end
-            if tForceKata then tForceKata:Set(false, true) end
-            if getgenv().KaitunState.EnableKaitun then
-                SetFarmMode("AutoBone", "Manual Force AutoBone")
-            end
-        end
-    end
-)
-
-tForceKata = ui:AddManualToggle(
-    "Force AutoKatakuri (Cake Prince / Dough King)",
-    "Lock Select Method Farm = 'Farm Katakuri' + Auto Quest + Dough King (Base Kaitun OFF).",
-    getgenv().KaitunState.ForceAutoKatakuri,
-    function(v)
-        getgenv().KaitunState.ForceAutoKatakuri = v
-        if v then
-            getgenv().KaitunState.ForceAuraFarm = false
-            getgenv().KaitunState.ForceAutoBone = false
-            if tForceAura then tForceAura:Set(false, true) end
-            if tForceBone then tForceBone:Set(false, true) end
-            if getgenv().KaitunState.EnableKaitun then
-                SetFarmMode("AutoKatakuri", "Manual Force AutoKatakuri")
-            end
-        end
     end
 )
 
@@ -1337,49 +1308,66 @@ renderExclusiveCoreStatus = function()
     local hasVolatile = (#Runtime.VolatileItems > 0)
 
     local goalPart
-    if not Runtime.HasGodhuman then
-        goalPart = string.format(
-            "Godhuman (%s %d/400 • %d/9)",
-            tostring(Runtime.FocusMeleeName),
-            tonumber(Runtime.FocusMeleeMastery) or 0,
-            tonumber(Runtime.StylesReadyCount) or 0
-        )
-    elseif isSea3() and not Runtime.PulledLever then
-        if Runtime.V4Stage == 0 then
-            goalPart = "Pull Lever (Need rip_indra Stage 1+)"
-        elseif Runtime.MirrorCount == 0 then
-            goalPart = "Pull Lever (Need Mirror Fractal x0)"
+    local baseStr = Runtime.BaseKaitunActive and "ON" or "OFF"
+    local mode = Runtime.CurrentMode
+    local primaryText
+
+    if not st.EnableKaitun or mode == "OFF" then
+        primaryText = string.format("Lv. %d/%d | Mode: STOPPED (Master OFF) | Base Kaitun: OFF", Runtime.Level, Runtime.MaxGrindLevel)
+    elseif isSea3() and st.AutoMasteryRouter and (not Runtime.HasGodhuman) then
+        local holdStr = string.format("%s (%d/400)", tostring(Runtime.FocusMeleeName), tonumber(Runtime.FocusMeleeMastery) or 0)
+        if not Runtime.HasDragonTalon then
+            primaryText = string.format("Godhuman [Step 1: Fire Essence] | Mode: %s | Holding: %s | Base Kaitun: %s", tostring(mode), holdStr, baseStr)
+        elseif Runtime.MissingMaterial then
+            local mm = Runtime.MissingMaterial
+            primaryText = string.format("Godhuman [Step 2: Material] | Farming: %s (%d/%d) | Holding: %s", mm.name, mm.have, mm.required, holdStr)
         else
-            goalPart = string.format("Pull Lever (Mirage Ready • Stage %d)", Runtime.V4Stage)
+            primaryText = string.format("Godhuman [Step 3: Mastery %d/9] | Mode: %s | Holding: %s | Base Kaitun: %s", tonumber(Runtime.StylesReadyCount) or 0, tostring(mode), holdStr, baseStr)
         end
     else
-        goalPart = string.format(
-            "Lv. %d/%d (GH Mas %d)",
-            Runtime.Level,
-            Runtime.MaxGrindLevel,
-            Runtime.GodhumanMastery
-        )
+        if not Runtime.HasGodhuman then
+            goalPart = string.format(
+                "Godhuman (%s %d/400 • %d/9)",
+                tostring(Runtime.FocusMeleeName),
+                tonumber(Runtime.FocusMeleeMastery) or 0,
+                tonumber(Runtime.StylesReadyCount) or 0
+            )
+        elseif isSea3() and not Runtime.PulledLever then
+            if Runtime.V4Stage == 0 then
+                goalPart = "Pull Lever (Need rip_indra Stage 1+)"
+            elseif Runtime.MirrorCount == 0 then
+                goalPart = "Pull Lever (Need Mirror Fractal x0)"
+            else
+                goalPart = string.format("Pull Lever (Mirage Ready • Stage %d)", Runtime.V4Stage)
+            end
+        else
+            goalPart = string.format(
+                "Lv. %d/%d (GH Mas %d)",
+                Runtime.Level,
+                Runtime.MaxGrindLevel,
+                Runtime.GodhumanMastery
+            )
+        end
+
+        local modePart
+        if mode == "AuraFarm" then
+            local dist = tonumber(getBananaSetting("Distance Farm Aura")) or 300
+            modePart = string.format("Aura Farm (Distance: %d)", dist)
+        elseif mode == "AutoBone" then
+            modePart = string.format("AutoBone (Bones: %d)", Runtime.Bones)
+        elseif mode == "AutoKatakuri" then
+            modePart = string.format("AutoKatakuri (Mirror: x%d)", Runtime.MirrorCount)
+        elseif mode == "FarmMaterial" then
+            local mm = Runtime.MissingMaterial
+            modePart = mm and string.format("FarmMaterial (%s %d/%d)", mm.name, mm.have, mm.required) or "FarmMaterial"
+        elseif mode == "Kaitun" then
+            modePart = "Kaitun (Level / Progression)"
+        else
+            modePart = "Initializing..."
+        end
+        primaryText = string.format("%s | Active: %s | Base Kaitun: %s", goalPart, modePart, baseStr)
     end
 
-    local modePart
-    local mode = Runtime.CurrentMode
-    if not st.EnableKaitun or mode == "OFF" then
-        modePart = "STOPPED (Master OFF)"
-    elseif mode == "AuraFarm" then
-        local dist = tonumber(getBananaSetting("Distance Farm Aura")) or 300
-        modePart = string.format("Aura Farm (Distance: %d)", dist)
-    elseif mode == "AutoBone" then
-        modePart = string.format("AutoBone (Bones: %d)", Runtime.Bones)
-    elseif mode == "AutoKatakuri" then
-        modePart = string.format("AutoKatakuri (Mirror: x%d)", Runtime.MirrorCount)
-    elseif mode == "Kaitun" then
-        modePart = "Kaitun (Level / Progression)"
-    else
-        modePart = "Initializing..."
-    end
-
-    local baseStr = Runtime.BaseKaitunActive and "ON" or "OFF"
-    local primaryText = string.format("%s | Active: %s | Base Kaitun: %s", goalPart, modePart, baseStr)
     local tone = "normal"
 
     if not st.EnableKaitun or mode == "OFF" then
@@ -1388,7 +1376,7 @@ renderExclusiveCoreStatus = function()
         local volStr = hasVolatile and table.concat(Runtime.VolatileItems, ", ") or Runtime.HopAlertMessage
         primaryText = string.format("[HOLD HOP: %s] %s", volStr, primaryText)
         tone = "warn"
-    elseif mode == "AuraFarm" or mode == "AutoBone" or mode == "AutoKatakuri" then
+    elseif mode == "AuraFarm" or mode == "AutoBone" or mode == "AutoKatakuri" or mode == "FarmMaterial" then
         tone = "ok"
     end
 
@@ -1407,6 +1395,9 @@ renderExclusiveCoreStatus = function()
         "Weapon=" .. tostring(getBananaSetting("Select Weapon") or "Melee"),
     }
 
+    if getBananaSetting("Farm Material") == true then
+        table.insert(flagParts, "FarmMaterial=" .. tostring(getBananaSetting("Select Material") or "?"))
+    end
     if getBananaSetting("Auto Quest [Katakuri/Bone/Tyrant]") == true then
         table.insert(flagParts, "AutoQuest=ON")
     end
@@ -1438,30 +1429,34 @@ end
 -- ============================================================================
 -- 9. ROUTING ENGINE & LIVE TELEMETRY LOOP
 -- ============================================================================
+local GODHUMAN_MATERIALS = {
+    { name = "Fish Tail",      required = 20 },
+    { name = "Magma Ore",      required = 20 },
+    { name = "Mystic Droplet", required = 10 },
+    { name = "Dragon Scale",   required = 10 },
+}
+
 local function chooseDesiredMode()
     local st = getgenv().KaitunState
     if not st.EnableKaitun then
         return "OFF", "Master Switch OFF"
     end
-    if st.ForceAuraFarm then
-        return "AuraFarm", "Manual Force Aura Farm"
-    end
-    if st.ForceAutoBone then
-        return "AutoBone", "Manual Force AutoBone"
-    end
-    if st.ForceAutoKatakuri then
-        return "AutoKatakuri", "Manual Force AutoKatakuri"
-    end
 
-    -- Optimal Sea 3 Mastery Routing for accounts missing Godhuman
+    -- Autonomous Sea 3 Godhuman Material-First Routing (100% Automatic)
+    -- Order: Step 1 (Dragon Talon / Fire Essence) -> Step 2 (Godhuman Materials) -> Step 3 (Mastery) -> Step 4 (Buy Godhuman)
     if isSea3() and st.AutoMasteryRouter and (not Runtime.HasGodhuman) then
-        if Runtime.Level < Runtime.MaxGrindLevel then
-            return "AuraFarm", string.format("Sea 3 Lv %d<%d + Missing Godhuman", Runtime.Level, Runtime.MaxGrindLevel)
-        else
-            if Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident) then
-                return "AutoKatakuri", "Sea 3 Max Lv + Missing Mirror/Spikey + Missing GH"
+        if not Runtime.HasDragonTalon then
+            return "AutoBone", "Step 1: Fire Essence (Dragon Talon)"
+        elseif Runtime.MissingMaterial then
+            local mm = Runtime.MissingMaterial
+            return "FarmMaterial", string.format("Step 2: Material %s (%d/%d)", mm.name, mm.have, mm.required)
+        elseif Runtime.StylesReadyCount < 9 then
+            if Runtime.Level < Runtime.MaxGrindLevel then
+                return "AuraFarm", string.format("Step 3: Mastery (Lv %d<%d -> Aura Farm 300)", Runtime.Level, Runtime.MaxGrindLevel)
+            elseif Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident) then
+                return "AutoKatakuri", "Step 3: Mastery (Max Lv -> AutoKatakuri)"
             else
-                return "AutoBone", "Sea 3 Max Lv + Missing GH Mastery (Bones)"
+                return "AutoBone", "Step 3: Mastery (Max Lv -> AutoBone)"
             end
         end
     end
@@ -1594,6 +1589,20 @@ task.spawn(function()
             local spikeyOwned = (snap.Items["Spikey Trident"] and snap.Items["Spikey Trident"].Owned == true) or false
             local hallowOwned = (snap.Items["Hallow Scythe"] and snap.Items["Hallow Scythe"].Owned == true) or false
             local kabuchaOwned = (snap.Items["Kabucha"] and snap.Items["Kabucha"].Owned == true) or false
+
+            local dtData = snap.Melees["Dragon Talon"]
+            Runtime.HasDragonTalon = (dtData and dtData.Owned == true) or false
+
+            local missingMat = nil
+            for _, mat in ipairs(GODHUMAN_MATERIALS) do
+                local mItem = snap.Items[mat.name]
+                local have = (mItem and mItem.Owned and tonumber(mItem.Count)) or 0
+                if have < mat.required then
+                    missingMat = { name = mat.name, have = have, required = mat.required }
+                    break
+                end
+            end
+            Runtime.MissingMaterial = missingMat
 
             Runtime.Level = lvl
             Runtime.Beli = beli

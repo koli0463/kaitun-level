@@ -8,10 +8,7 @@ getgenv().AUTO_REEXEC_KAITUN = true
 getgenv().KaitunState = getgenv().KaitunState or {
     EnableKaitun      = true,  -- Always ON at startup; OFF forces hard stop
     DisableRendering  = true,  -- Always ON at startup (Black Screen)
-    AutoMasteryRouter = true,  -- Sea 3: Lv<2800 -> AuraFarm(300) | Lv>=2800 -> AutoKatakuri/AutoBone
-    ForceAuraFarm     = false,
-    ForceAutoBone     = false,
-    ForceAutoKatakuri = false,
+    AutoMasteryRouter = true,  -- Autonomous Sea 3: Dragon Talon -> Materials -> Mastery (Aura/Kata/Bone)
     AutoRipIndra      = true,
     AutoDoughKing     = true,
     AutoMirageLever   = true,
