@@ -327,31 +327,68 @@ blackFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 blackFrame.BorderSizePixel = 0
 blackFrame.Parent = blackGui
 
+-- Lightweight Zero-Impact Snow Container (behind text, fixed pooled frames)
+local snowFrame = Instance.new("Frame")
+snowFrame.Size = UDim2.fromScale(1, 1)
+snowFrame.BackgroundTransparency = 1
+snowFrame.ClipsDescendants = true
+snowFrame.ZIndex = 1
+snowFrame.Parent = blackFrame
+
+local SNOW_COUNT = 26
+local snowflakes = {}
+for i = 1, SNOW_COUNT do
+    local sz = math.random(2, 4)
+    local flake = Instance.new("Frame")
+    flake.Size = UDim2.fromOffset(sz, sz)
+    flake.BackgroundColor3 = (i % 3 == 0) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(186, 230, 253)
+    flake.BackgroundTransparency = math.random(35, 70) / 100
+    flake.BorderSizePixel = 0
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = flake
+    local x = math.random()
+    local y = math.random()
+    flake.Position = UDim2.fromScale(x, y)
+    flake.Parent = snowFrame
+    snowflakes[i] = {
+        obj = flake,
+        x = x,
+        y = y,
+        speedY = math.random(4, 11) / 1000,
+        driftX = math.random(-3, 3) / 10000,
+        phase = math.random() * 6.28,
+    }
+end
+
 local blackLbl = Instance.new("TextLabel")
 blackLbl.Size = UDim2.new(1, 0, 0, 64)
 blackLbl.Position = UDim2.new(0, 0, 0.5, -32)
 blackLbl.BackgroundTransparency = 1
 blackLbl.Font = Enum.Font.GothamBlack
 blackLbl.TextSize = 32
-blackLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-blackLbl.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
-blackLbl.TextStrokeTransparency = 0.82
+blackLbl.TextColor3 = Color3.fromRGB(56, 189, 248) -- Original cyan-blue
+blackLbl.TextStrokeColor3 = Color3.fromRGB(255, 255, 255) -- Subtle white rim
+blackLbl.TextStrokeTransparency = 0.78
 blackLbl.Text = ""
+blackLbl.ZIndex = 2
 blackLbl.Parent = blackFrame
 
--- CS2 HvH-style white highlight shimmer + glow
+-- White outer glow halo so cyan-blue text pops sharply on pure black
 local blackGlow = Instance.new("UIStroke")
 blackGlow.Color = Color3.fromRGB(255, 255, 255)
-blackGlow.Thickness = 0.8
-blackGlow.Transparency = 0.65
+blackGlow.Thickness = 1.4
+blackGlow.Transparency = 0.58
 blackGlow.Parent = blackLbl
 
+-- Cyan-blue base with crisp white highlight shimmer sweeping across
 local blackGrad = Instance.new("UIGradient")
 blackGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(190, 195, 205)),
-    ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 255, 255)),
-    ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 255, 255)),
-    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 195, 205)),
+    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(56, 189, 248)),
+    ColorSequenceKeypoint.new(0.42, Color3.fromRGB(56, 189, 248)),
+    ColorSequenceKeypoint.new(0.50, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.58, Color3.fromRGB(56, 189, 248)),
+    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(56, 189, 248)),
 })
 blackGrad.Offset = Vector2.new(-1, 0)
 blackGrad.Parent = blackLbl
@@ -366,26 +403,47 @@ end
 
 applyDisableRendering(getgenv().KaitunState.DisableRendering)
 
--- CS2 HvH-style typing & erasing animation loop ("Kaitun Lizzarx ...")
+-- Single combined low-frequency loop (typing + white shimmer + pooled snow)
 task.spawn(function()
     local targetText = "Kaitun Lizzarx"
     local textLen = #targetText
     local cursorOn = true
     local gradOffset = -1.0
+    local tickNum = 0
+
     local function stepWait(dt)
         local t = 0
-        while t < dt and blackGui.Parent do
-            gradOffset = gradOffset + 0.06
+        while t < dt and blackGui.Parent and blackGui.Enabled do
+            tickNum = tickNum + 1
+            gradOffset = gradOffset + 0.055
             if gradOffset > 1.2 then gradOffset = -1.2 end
             blackGrad.Offset = Vector2.new(gradOffset, 0)
-            local slice = math.min(0.04, dt - t)
+
+            -- Update pooled snowflakes in-place (zero allocation, ~20 Hz)
+            for i = 1, SNOW_COUNT do
+                local f = snowflakes[i]
+                f.y = f.y + f.speedY
+                f.x = f.x + f.driftX + math.sin(tickNum * 0.08 + f.phase) * 0.0005
+                if f.y > 1.02 then
+                    f.y = -0.02
+                    f.x = math.random()
+                elseif f.x < -0.02 then
+                    f.x = 1.02
+                elseif f.x > 1.02 then
+                    f.x = -0.02
+                end
+                f.obj.Position = UDim2.fromScale(f.x, f.y)
+            end
+
+            local slice = math.min(0.05, dt - t)
             task.wait(slice)
             t = t + slice
         end
     end
+
     while blackGui.Parent do
         if not blackGui.Enabled then
-            task.wait(0.35)
+            task.wait(0.4)
         else
             -- Type forward
             for i = 1, textLen do
@@ -393,7 +451,7 @@ task.spawn(function()
                 blackLbl.Text = string.sub(targetText, 1, i) .. "|"
                 stepWait(0.11)
             end
-            -- Hold with blinking cursor + white highlight sweep
+            -- Hold with blinking cursor + white shimmer sweep
             for _ = 1, 6 do
                 if not blackGui.Parent or not blackGui.Enabled then break end
                 cursorOn = not cursorOn
