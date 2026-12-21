@@ -1105,6 +1105,20 @@ local function ensureMultiToggleDefaults()
     end
 end
 
+local function shouldAutoTradeBoneForFragments()
+    if Runtime.Bones < 50 then return false end
+    -- Never waste Bone rolls while already holding Fire Essence waiting to turn in
+    if Runtime.HoldingFireEssence then return false end
+    -- Missing Fragments for any Godhuman prerequisite / unlock
+    if (not Runtime.DragonBreathOwned) and Runtime.Fragments < 1500 then
+        return true
+    end
+    if (not Runtime.HasGodhuman) and Runtime.Fragments < 5000 then
+        return true
+    end
+    return false
+end
+
 local function applyKaitunProgressionFlags()
     local st = getgenv().KaitunState
     local hasVolatile = (#Runtime.VolatileItems > 0)
@@ -1212,6 +1226,10 @@ local function SetFarmMode(targetMode, reason)
             end
             if getBananaSetting("Select Weapon") ~= "Melee" then
                 setBananaValue("Select Weapon", "Melee")
+            end
+            local wantTradeBone = shouldAutoTradeBoneForFragments()
+            if getBananaSetting("Auto Trade Bone") ~= wantTradeBone then
+                setBananaToggle("Auto Trade Bone", wantTradeBone)
             end
             if getBananaSetting("Start Farm") ~= true then
                 setBananaToggle("Start Farm", true)
@@ -1344,6 +1362,7 @@ local function SetFarmMode(targetMode, reason)
             setBananaToggle("Auto Quest [Katakuri/Bone/Tyrant]", false)
             setBananaValue("Distance Farm Aura", 300)
             setBananaValue("Select Method Farm", "Aura Farm")
+            setBananaToggle("Auto Trade Bone", shouldAutoTradeBoneForFragments())
             task.wait(0.15)
             setBananaToggle("Start Farm", true)
 
