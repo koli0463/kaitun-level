@@ -47,20 +47,28 @@
 
 ---
 
-## 3. Optimal Sea 3 Routing Decision Tree (Material-First Godhuman Order)
+## 3. Optimal Sea 3 Routing Decision Tree (6-Stage Prerequisite Gate Pipeline)
 
-While executing **any** Godhuman step below, the orchestrator strictly enforces **< 400 Mastery Melee Discipline**: if the currently equipped Melee is already `>= 400 Mastery` (or during Step 1 if `Dragon Breath` is `< 400` and not equipped), it enters the mutually-exclusive `"EquipMelee"` mode (`Start Farm = OFF`, `Farm Material = OFF`, `Fighting Shop` toggle `ON`) until the `< 400 Mastery` style is equipped in `Backpack` / `Character` so zero passive Mastery XP is wasted.
+Every routing decision passes through **6 strict gates** in order before calling `SetFarmMode`. Failing any gate blocks that branch, prints the exact reason on `CORE STATUS`, and safely falls back to `AuraFarm` (`Select Method Farm = "Aura Farm"`, `Distance Farm Aura = 300`):
 
-1. **Step 1 — Unlock `Dragon Talon` (`Fire Essence` RNG First):**
-   - Because `Fire Essence` from Death King Bone Gacha is pure RNG, **never defer it**: run `SetFarmMode("AutoBone")` (`Auto Trade Bone = true`) first while holding `Dragon Breath` (until `400 Mastery`) or the next `< 400 Mastery` Melee.
-   - The moment `Fire Essence` drops (`HOLD_HOP_ONLY_ITEMS` locks all 21 hop toggles without enabling `Tween Safe`), or `Dragon Breath >= 400` + `$3M` + `5,000 Frags` are ready, switch to `"UnlockDragonTalon"` (`Options["Dragon Talon"] = true`) to turn in `Fire Essence` at Uzoth and unlock `Dragon Talon`.
-2. **Step 2 — Farm All 4 Godhuman Materials (Sea-Grouped Before Pure Mastery):**
-   - Sea 3 materials first while in Sea 3 (`10x Dragon Scale` at Hydra Island, `20x Fish Tail` at Floating Turtle), then a single Sea 2 trip via Banana's `"Teleport New World"` callback for Sea 2 materials (`10x Mystic Droplet` at Forgotten Island, `20x Magma Ore` at Hot and Cold), then return to Sea 3 via `"Teleport Thid Sea"` — holding a `< 400 Mastery` Melee throughout every kill.
-3. **Step 3 — Finish Remaining Melee Mastery (`StylesReadyCount < 9`):**
-   - `Level < 2,800` -> `SetFarmMode("AuraFarm")` (`Select Method Farm = "Aura Farm"`, `Distance Farm Aura = 300`).
-   - `Level >= 2,800` -> missing `Mirror Fractal` or `Spikey Trident` -> `SetFarmMode("AutoKatakuri")`; otherwise -> `SetFarmMode("AutoBone")`.
-4. **Step 4 — Buy `Godhuman`:**
-   - Once all 9 styles `>= 400 Mastery` and all 4 materials are complete, farm any remaining currency (`5M Beli` / `5K Fragments`) via `"AutoBone"` and switch to `"UnlockGodhuman"` (`Options["God Human"] = true`).
+1. **Sea Gate:** Verify current Sea against target item/NPC (`Library Key`, `Water Key`, `Ectoplasm`, `Dark Fragment` = Sea 2; `Bones`, `Fire Essence`, `Cake Land`, `Electric Claw`, `Soul Guitar` = Sea 3). Never run `FarmMaterial` for a cross-sea item without a valid Sea Travel step.
+2. **Level Gate:** Minimum quest/area thresholds (hard-enforced inside `SetFarmMode` as well):
+   - `Sea 2`: `Lv. >= 700`
+   - `Sea 3`: `Lv. >= 1500`
+   - `AutoBone` (Haunted Castle / Reborn Skeleton): **`Lv. >= 1975`**
+   - `Tushita` (when `rip_indra` active): **`Lv. >= 2000`**
+   - `AutoKatakuri` (Cake Land): **`Lv. >= 2075`**
+   - `CDK`: **`Lv. >= 2200`**
+   - `Soul Guitar`: **`Lv. >= 2300`**
+3. **Resource Gate (`Beli` & `Fragments`):** Check currency before buying styles or marking a branch ready (`Dragon Breath`: `1,500F`; `Superhuman`: `$3M`; `Death Step` / `Sharkman`: `$2.5M + 5,000F`; `Electric Claw` / `Dragon Talon`: `$3M + 5,000F`; `Godhuman`: `$5M + 5,000F`). Missing resources surface explicitly on `CORE STATUS` (e.g., `Need Dragon Breath (427/1500F)`).
+4. **Prerequisite Gate (V1 -> V2 -> Godhuman Chain):**
+   - `Superhuman`: all 4 V1 styles `>= 300 Mastery` + `$3M Beli`.
+   - `Death Step`: `Dark Step >= 400` + `Library Key` (Sea 2) + `$2.5M + 5,000F`.
+   - `Sharkman Karate`: `Water Kung Fu >= 400` + `Water Key` (Sea 2) + `$2.5M + 5,000F`.
+   - `Electric Claw`: `Electric >= 400` + Sea 3 + `$3M + 5,000F`.
+   - `Dragon Talon` / `Fire Essence`: **`Level >= 1975` AND `Dragon Breath` owned `>= 400 Mastery` AND Sea 3**. Never enter `AutoBone` for `Fire Essence` while missing `Dragon Breath` or below `Lv. 1975`.
+5. **Mastery Cap Gate (`< 400`):** Pre-tick enforcement — if the currently equipped Melee has **`Mastery >= 400`** (e.g., `Water Kung Fu 588/400`), immediately enter `EquipMelee` to rotate to an owned `< 400` style (prioritizing V1 styles first, then V2).
+6. **Fallback Gate:** Any branch blocked by missing Level, Bones, Fragments, keys, or unspawned events safely falls back to `SetFarmMode("AuraFarm")`.
 
 ```mermaid
 flowchart TD
@@ -68,17 +76,24 @@ flowchart TD
     MasterCheck -->|"OFF"| HardStop["SetFarmMode('OFF') + Stop Tween"]
     MasterCheck -->|"ON"| VolatileCheck{"Holding Volatile Item?\n(Chalice / Fist / Key / Flower / Fire Essence)"}
     VolatileCheck -->|"YES"| LockHops["Lock All 21 Hop Toggles + Hold Hop Alert\n(Tween Safe ONLY for Chalice / Fist)"]
-    VolatileCheck -->|"NO"| EvalGH
-    LockHops --> EvalGH{"Lv >= 1500 & Missing Godhuman?"}
-    EvalGH -->|"Step 1: Missing Dragon Talon"| Step1["Hold <400 Melee -> SetFarmMode('AutoBone')\n+ Auto Trade Bone -> UnlockDragonTalon"]
-    EvalGH -->|"Step 2: Missing GH Materials"| Step2["Sea-Match (TravelSea2 / TravelSea3) ->\nHold <400 Melee -> SetFarmMode('FarmMaterial')"]
-    EvalGH -->|"Step 3: Styles < 9 at 400 Mas"| Step3{"Level < 2800?"}
-    Step3 -->|"YES"| AuraMode["Hold <400 Melee -> SetFarmMode('AuraFarm')\nMethod='Aura Farm', Dist=300"]
-    Step3 -->|"NO (Lv >= 2800)"| CheckKata{"Missing Mirror Fractal\nor Spikey Trident?"}
-    CheckKata -->|"YES"| KataMode["Hold <400 Melee -> SetFarmMode('AutoKatakuri')"]
-    CheckKata -->|"NO"| BoneMode["Hold <400 Melee -> SetFarmMode('AutoBone')"]
-    EvalGH -->|"Step 4: 9/9 Mas + Mats Ready"| BuyGH["SetFarmMode('UnlockGodhuman')"]
-    EvalGH -->|"NO (Godhuman Owned / Lv < 1500)"| KaitunMode["SetFarmMode('Kaitun')\nWorld Progression + Rip Indra / Mirage / CDK / SG"]
+    VolatileCheck -->|"NO"| Gate5
+    LockHops --> Gate5{"Gate 5: Equipped Melee >= 400\n& Incomplete Style Available?"}
+    Gate5 -->|"YES"| RotateMelee["SetFarmMode('EquipMelee')\nPrioritize V1 <400 then V2 <400"]
+    Gate5 -->|"NO"| Step1{"Missing Dragon Talon?"}
+    Step1 -->|"YES"| FEGates{"Gates 1-4: Sea 3 + Lv >= 1975\n+ Dragon Breath Owned >= 400?"}
+    FEGates -->|"PASS"| BoneFE["AutoBone (Fire Essence) /\nUnlockDragonTalon (Uzoth)"]
+    FEGates -->|"BLOCKED"| FallbackAura["Gate 6: Fallback AuraFarm (300)\n+ Show Exact Block Reason"]
+    Step1 -->|"NO"| Step2{"Missing GH Materials?"}
+    Step2 -->|"YES"| MatSea{"Gate 1: Sea Match?"}
+    MatSea -->|"NO"| TravelSea["TravelSea2 / TravelSea3"]
+    MatSea -->|"YES"| FarmMat["SetFarmMode('FarmMaterial')"]
+    Step2 -->|"NO"| Step3{"StylesReadyCount < 9?"}
+    Step3 -->|"YES"| CheckLv{"Lv >= 2800?"}
+    CheckLv -->|"NO"| FallbackAura
+    CheckLv -->|"YES"| KataOrBone["AutoKatakuri (Lv>=2075) /\nAutoBone (Lv>=1975)"]
+    Step3 -->|"NO"| Step4{"Beli >= 5M & Frags >= 5K?"}
+    Step4 -->|"YES"| BuyGH["SetFarmMode('UnlockGodhuman')"]
+    Step4 -->|"NO"| FallbackAura
 ```
 
 ---

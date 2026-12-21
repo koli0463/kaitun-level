@@ -522,6 +522,7 @@ local TWEEN_SAFE_ITEMS = {
 -- Group B: Key / Flower / Essence volatile items -> HOLD HOP ONLY (do NOT trigger "Tween Safe if have Items")
 local HOLD_HOP_ONLY_ITEMS = {
     "Library Key",
+    "Water Key",
     "Hidden Key",
     "Flower 1",
     "Flower 2",
@@ -937,6 +938,31 @@ local function readAuthoritativeSnapshot()
 end
 
 -- ============================================================================
+-- 5.5 STRICT 6-STAGE PREREQUISITE GATE PIPELINE CONSTANTS
+-- ============================================================================
+local LEVEL_GATES = {
+    Sea2         = 700,
+    Sea3         = 1500,
+    AutoBone     = 1975, -- Reborn Skeleton quest minimum at Haunted Castle
+    Tushita      = 2000, -- Tushita questline minimum when rip_indra active
+    AutoKatakuri = 2075, -- Cake Land quest minimum
+    CDK          = 2200, -- Cursed Dual Katana minimum
+    SoulGuitar   = 2300, -- Skull Guitar puzzle minimum
+}
+
+local STYLE_GATE_SPECS = {
+    ["Black Leg"]       = { beli = 150000,  frags = 0,    sea = nil, v1 = true  },
+    ["Electro"]         = { beli = 500000,  frags = 0,    sea = nil, v1 = true  },
+    ["Fishman Karate"]  = { beli = 750000,  frags = 0,    sea = nil, v1 = true  },
+    ["Dragon Claw"]     = { beli = 0,       frags = 1500, sea = nil, v1 = true  },
+    ["Superhuman"]      = { beli = 3000000, frags = 0,    sea = nil, v1 = false, reqAllV1At = 300 },
+    ["Death Step"]      = { beli = 2500000, frags = 5000, sea = 2,   v1 = false, reqStyle = "Black Leg",      reqMas = 400 },
+    ["Sharkman Karate"] = { beli = 2500000, frags = 5000, sea = 2,   v1 = false, reqStyle = "Fishman Karate", reqMas = 400 },
+    ["Electric Claw"]   = { beli = 3000000, frags = 5000, sea = 3,   v1 = false, reqStyle = "Electro",        reqMas = 400 },
+    ["Dragon Talon"]    = { beli = 3000000, frags = 5000, sea = 3,   v1 = false, reqStyle = "Dragon Claw",    reqMas = 400, reqEssence = true },
+}
+
+-- ============================================================================
 -- 6. SEA HELPERS, SAFE GUARD & EXCLUSIVE MODE SWITCHER SetFarmMode(mode)
 -- ============================================================================
 local function isSea1()
@@ -972,8 +998,15 @@ local Runtime = {
     FocusMeleeName = "Melee",
     FocusMeleeMastery = 0,
     NextIncompleteStyle = nil,
+    DragonBreathOwned = false,
     DragonBreathMastery = 0,
     HoldingFireEssence = false,
+    HoldingLibraryKey = false,
+    HoldingWaterKey = false,
+    DeathStepDoorOpen = false,
+    SharkmanGivenKey = false,
+    GateBlockReason = "",
+    GateStageName = "",
     HasSkullGuitar = false,
     SkullMastery = 0,
     HasCDK = false,
@@ -1091,7 +1124,10 @@ local function applyKaitunProgressionFlags()
     setBananaToggle("Attack Rip Indra", wantIndra)
     setBananaToggle("Auto Touch Pad Haki", wantIndra)
 
-    local wantDough = (st.AutoDoughKing == true) and isSea3() and (Runtime.V4Stage >= 1) and (Runtime.MirrorCount == 0)
+    local wantTushita = (st.AutoItems == true) and isSea3() and (Runtime.Level >= LEVEL_GATES.Tushita) and (not Runtime.HasCDK)
+    setBananaToggle("Auto Tushita", wantTushita)
+
+    local wantDough = (st.AutoDoughKing == true) and isSea3() and (Runtime.Level >= LEVEL_GATES.AutoKatakuri) and (Runtime.V4Stage >= 1) and (Runtime.MirrorCount == 0)
     setBananaToggle("Summon Dough King", wantDough)
     setBananaToggle("Attack Dough King", wantDough)
 
@@ -1100,8 +1136,8 @@ local function applyKaitunProgressionFlags()
     setBananaToggle("Auto Pull Lever", wantMirage)
     setBananaToggle("Auto Turn On V3 Near Door", (st.AutoMirageLever == true) and isSea3() and (not Runtime.PulledLever))
 
-    local wantCDK = (st.AutoItems == true) and isSea3() and (not Runtime.HasCDK) and (Runtime.Level >= 2200)
-    local wantSG  = (st.AutoItems == true) and isSea3() and (not Runtime.HasSkullGuitar) and (Runtime.Level >= 2300)
+    local wantCDK = (st.AutoItems == true) and isSea3() and (not Runtime.HasCDK) and (Runtime.Level >= LEVEL_GATES.CDK)
+    local wantSG  = (st.AutoItems == true) and isSea3() and (not Runtime.HasSkullGuitar) and (Runtime.Level >= LEVEL_GATES.SoulGuitar)
     setBananaToggle("Auto CDK", wantCDK)
     setBananaToggle("Auto Soul Guitar", wantSG)
 
@@ -1118,6 +1154,17 @@ local function SetFarmMode(targetMode, reason)
     end
     if modeSwitchLock then
         return false
+    end
+
+    -- HARD LEVEL GATE SAFETY NET: Never permit AutoBone (<1975) or AutoKatakuri (<2075)
+    if targetMode == "AutoBone" and Runtime.Level < LEVEL_GATES.AutoBone then
+        local lockMsg = string.format("AutoBone locked: Lv %d < %d", Runtime.Level, LEVEL_GATES.AutoBone)
+        targetMode = "AuraFarm"
+        reason = reason and (reason .. " | " .. lockMsg) or lockMsg
+    elseif targetMode == "AutoKatakuri" and Runtime.Level < LEVEL_GATES.AutoKatakuri then
+        local lockMsg = string.format("AutoKatakuri locked: Lv %d < %d", Runtime.Level, LEVEL_GATES.AutoKatakuri)
+        targetMode = "AuraFarm"
+        reason = reason and (reason .. " | " .. lockMsg) or lockMsg
     end
 
     -- Gentle drift correction if already in targetMode
@@ -1543,49 +1590,43 @@ renderExclusiveCoreStatus = function()
         local heldName = Runtime.EquippedMelee or Runtime.FocusMeleeName or "Melee"
         local heldMas = Runtime.EquippedMelee and Runtime.EquippedMeleeMastery or Runtime.FocusMeleeMastery or 0
         local holdStr = string.format("%s (%d/400)", tostring(heldName), tonumber(heldMas) or 0)
+        local modeDesc = (mode == "AuraFarm" and "AuraFarm")
+            or (mode == "UnlockDragonTalon" and "Unlocking Dragon Talon")
+            or (mode == "UnlockGodhuman" and "Unlocking Godhuman")
+            or (mode == "TravelSea2" and "Travel -> Sea 2")
+            or (mode == "TravelSea3" and "Travel -> Sea 3")
+            or tostring(mode)
+        local stageTag = (Runtime.GateStageName ~= "" and Runtime.GateStageName) or "Godhuman"
+        local gateSuffix = (Runtime.GateBlockReason ~= "") and (" | " .. Runtime.GateBlockReason) or ""
 
         if mode == "EquipMelee" and Runtime.NextIncompleteStyle then
             primaryText = string.format(
-                "Godhuman [Equip <400 Melee] | Switching -> %s (%d/400) | Base Kaitun: %s",
+                "Godhuman [Mastery Cap <400] | Switching %s -> %s (%d/400)%s | Base Kaitun: %s",
+                holdStr,
                 Runtime.NextIncompleteStyle.display,
                 Runtime.NextIncompleteStyle.mastery,
+                gateSuffix,
                 baseStr
             )
-        elseif not Runtime.HasDragonTalon then
-            local stepMode = (mode == "UnlockDragonTalon" and "Unlocking Dragon Talon")
-                or (mode == "TravelSea3" and "Travel -> Sea 3")
-                or tostring(mode)
-            primaryText = string.format(
-                "Godhuman [Step 1: Fire Essence] | Mode: %s | Holding: %s | Base Kaitun: %s",
-                stepMode,
-                holdStr,
-                baseStr
-            )
-        elseif Runtime.MissingMaterial then
+        elseif mode == "FarmMaterial" and Runtime.MissingMaterial then
             local mm = Runtime.MissingMaterial
-            local actStr = (mode == "TravelSea2" and string.format("Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required))
-                or (mode == "TravelSea3" and string.format("Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required))
-                or string.format("Farming: %s (%d/%d)", mm.name, mm.have, mm.required)
             primaryText = string.format(
-                "Godhuman [Step 2: Material] | %s | Holding: %s | Base Kaitun: %s",
-                actStr,
+                "Godhuman [%s] | Farming: %s (%d/%d) | Holding: %s%s | Base Kaitun: %s",
+                stageTag,
+                mm.name,
+                mm.have,
+                mm.required,
                 holdStr,
-                baseStr
-            )
-        elseif Runtime.StylesReadyCount < 9 then
-            local modeDesc = (mode == "AuraFarm" and "AuraFarm (300)") or tostring(mode)
-            primaryText = string.format(
-                "Godhuman [Step 3: Mastery %d/9] | Mode: %s | Holding: %s | Base Kaitun: %s",
-                tonumber(Runtime.StylesReadyCount) or 0,
-                modeDesc,
-                holdStr,
+                gateSuffix,
                 baseStr
             )
         else
             primaryText = string.format(
-                "Godhuman [Step 4: Buy Godhuman] | Mode: %s | Holding: %s | Base Kaitun: %s",
-                tostring(mode),
+                "Godhuman [%s] | Mode: %s | Holding: %s%s | Base Kaitun: %s",
+                stageTag,
+                modeDesc,
                 holdStr,
+                gateSuffix,
                 baseStr
             )
         end
@@ -1727,47 +1768,66 @@ local function selectNextMissingGodhumanMaterial(itemsTable)
     return fallbackCrossSea
 end
 
-local function selectPriorityIncompleteStyle(styleMasteries, beli, frags, hasDragonTalon)
+local function selectPriorityIncompleteStyle(styleMasteries, beli, frags)
     local now = os.clock()
     local function isAvailable(id)
         local cd = Runtime.StyleEquipCooldowns[id]
         return (not cd) or (now >= cd)
     end
 
-    -- Priority 0: During Step 1 (missing Dragon Talon), prioritize Dragon Breath (<400) so Uzoth can unlock Dragon Talon
-    if not hasDragonTalon then
-        local db = styleMasteries["Dragon Claw"]
-        if db and db.Mastery < 400 and (db.Owned or frags >= 1500) and isAvailable("Dragon Claw") then
-            return { id = "Dragon Claw", display = "Dragon Breath", mastery = db.Mastery, shopFlag = "Dragon Breath" }
+    local blockNotes = {}
+    local function addBlockNote(msg)
+        if msg and msg ~= "" then
+            for _, existing in ipairs(blockNotes) do
+                if existing == msg then return end
+            end
+            table.insert(blockNotes, msg)
         end
     end
 
-    -- Pass 1: Already owned fighting styles with Mastery < 400 (0 cost to equip)
-    for _, stInfo in ipairs(FIGHTING_STYLES) do
-        local sm = styleMasteries[stInfo.id]
-        if sm and sm.Owned and sm.Mastery < 400 and isAvailable(stInfo.id) then
-            return { id = stInfo.id, display = stInfo.display, mastery = sm.Mastery, shopFlag = stInfo.shopFlag }
-        end
-    end
-
-    -- Pass 2: Unowned V1 fighting styles affordable right now
-    local v1Costs = {
-        ["Black Leg"]      = { beli = 150000, frags = 0 },
-        ["Electro"]        = { beli = 500000, frags = 0 },
-        ["Fishman Karate"] = { beli = 750000, frags = 0 },
-        ["Dragon Claw"]    = { beli = 0,      frags = 1500 },
-    }
+    -- Pass 1 (Mastery Cap Gate <400): Already owned fighting styles with Mastery < 400
+    -- Strictly prioritizes V1 Base styles (Dark Step, Electric, Water Kung Fu, Dragon Breath) BEFORE V2 styles!
     for _, stInfo in ipairs(FIGHTING_STYLES) do
         if stInfo.v1 then
             local sm = styleMasteries[stInfo.id]
-            local c = v1Costs[stInfo.id]
-            if sm and (not sm.Owned) and c and beli >= c.beli and frags >= c.frags and isAvailable(stInfo.id) then
-                return { id = stInfo.id, display = stInfo.display, mastery = 0, shopFlag = stInfo.shopFlag }
+            if sm and sm.Owned and sm.Mastery < 400 and isAvailable(stInfo.id) then
+                return { id = stInfo.id, display = stInfo.display, mastery = sm.Mastery, shopFlag = stInfo.shopFlag, owned = true }, ""
+            end
+        end
+    end
+    for _, stInfo in ipairs(FIGHTING_STYLES) do
+        if not stInfo.v1 then
+            local sm = styleMasteries[stInfo.id]
+            if sm and sm.Owned and sm.Mastery < 400 and isAvailable(stInfo.id) then
+                return { id = stInfo.id, display = stInfo.display, mastery = sm.Mastery, shopFlag = stInfo.shopFlag, owned = true }, ""
             end
         end
     end
 
-    -- Pass 3: Unowned V2 fighting styles whose V1 Mastery & currency requirements are satisfied
+    -- Pass 2 (Resource Gate — V1 Unlocks): Unowned V1 fighting styles affordable right now
+    for _, stInfo in ipairs(FIGHTING_STYLES) do
+        if stInfo.v1 then
+            local sm = styleMasteries[stInfo.id]
+            local spec = STYLE_GATE_SPECS[stInfo.id]
+            if sm and (not sm.Owned) and spec then
+                local okBeli = (beli >= spec.beli)
+                local okFrags = (frags >= spec.frags)
+                if okBeli and okFrags then
+                    if isAvailable(stInfo.id) then
+                        return { id = stInfo.id, display = stInfo.display, mastery = 0, shopFlag = stInfo.shopFlag, owned = false }, ""
+                    end
+                else
+                    if not okFrags and spec.frags > 0 then
+                        addBlockNote(string.format("Need %s (%d/%dF)", stInfo.display, frags, spec.frags))
+                    elseif not okBeli and spec.beli > 0 then
+                        addBlockNote(string.format("Need %s ($%s/$%s)", stInfo.display, formatCompactNumber(beli), formatCompactNumber(spec.beli)))
+                    end
+                end
+            end
+        end
+    end
+
+    -- Pass 3 (Prerequisite + Sea + Resource Gate — V2 Unlocks)
     local allV1At300 = true
     for _, id in ipairs({ "Black Leg", "Electro", "Fishman Karate", "Dragon Claw" }) do
         local sm = styleMasteries[id]
@@ -1776,26 +1836,76 @@ local function selectPriorityIncompleteStyle(styleMasteries, beli, frags, hasDra
             break
         end
     end
-    if allV1At300 and not (styleMasteries["Superhuman"] and styleMasteries["Superhuman"].Owned) and beli >= 3000000 and isAvailable("Superhuman") then
-        return { id = "Superhuman", display = "Superhuman", mastery = 0, shopFlag = "SuperHuman" }
-    end
-    if (styleMasteries["Electro"] and styleMasteries["Electro"].Mastery >= 400)
-        and not (styleMasteries["Electric Claw"] and styleMasteries["Electric Claw"].Owned)
-        and isSea3() and beli >= 3000000 and frags >= 5000 and isAvailable("Electric Claw") then
-        return { id = "Electric Claw", display = "Electric Claw", mastery = 0, shopFlag = "Electric Claw" }
-    end
-    if (styleMasteries["Black Leg"] and styleMasteries["Black Leg"].Mastery >= 400)
-        and not (styleMasteries["Death Step"] and styleMasteries["Death Step"].Owned)
-        and beli >= 2500000 and frags >= 5000 and isAvailable("Death Step") then
-        return { id = "Death Step", display = "Death Step", mastery = 0, shopFlag = "Death Step" }
-    end
-    if (styleMasteries["Fishman Karate"] and styleMasteries["Fishman Karate"].Mastery >= 400)
-        and not (styleMasteries["Sharkman Karate"] and styleMasteries["Sharkman Karate"].Owned)
-        and beli >= 2500000 and frags >= 5000 and isAvailable("Sharkman Karate") then
-        return { id = "Sharkman Karate", display = "Sharkman Karate", mastery = 0, shopFlag = "Sharkman Karate" }
+
+    -- 3a) Superhuman: All 4 V1 >= 300 Mastery + 3M Beli
+    if not (styleMasteries["Superhuman"] and styleMasteries["Superhuman"].Owned) then
+        if allV1At300 then
+            if beli >= 3000000 then
+                if isAvailable("Superhuman") then
+                    return { id = "Superhuman", display = "Superhuman", mastery = 0, shopFlag = "SuperHuman", owned = false }, ""
+                end
+            else
+                addBlockNote(string.format("Need Superhuman ($%s/$3.00M)", formatCompactNumber(beli)))
+            end
+        end
     end
 
-    return nil
+    -- 3b) Electric Claw: Electric >= 400 + Sea 3 (Floating Turtle) + 3M Beli + 5,000F
+    if not (styleMasteries["Electric Claw"] and styleMasteries["Electric Claw"].Owned) then
+        local eMas = (styleMasteries["Electro"] and styleMasteries["Electro"].Owned and styleMasteries["Electro"].Mastery) or 0
+        if eMas >= 400 then
+            if beli >= 3000000 and frags >= 5000 then
+                if isAvailable("Electric Claw") then
+                    return { id = "Electric Claw", display = "Electric Claw", mastery = 0, shopFlag = "Electric Claw", owned = false, reqSea = 3 }, ""
+                end
+            else
+                if frags < 5000 then addBlockNote(string.format("Need Electric Claw (%d/5000F)", frags)) end
+                if beli < 3000000 then addBlockNote(string.format("Need Electric Claw ($%s/$3.00M)", formatCompactNumber(beli))) end
+            end
+        end
+    end
+
+    -- 3c) Death Step: Dark Step >= 400 + Library Key / Door Open (Sea 2) + 2.5M Beli + 5,000F
+    if not (styleMasteries["Death Step"] and styleMasteries["Death Step"].Owned) then
+        local dsReqMas = (styleMasteries["Black Leg"] and styleMasteries["Black Leg"].Owned and styleMasteries["Black Leg"].Mastery) or 0
+        if dsReqMas >= 400 then
+            local hasKeyOrDoor = Runtime.DeathStepDoorOpen or Runtime.HoldingLibraryKey
+            if hasKeyOrDoor then
+                if beli >= 2500000 and frags >= 5000 then
+                    if isAvailable("Death Step") then
+                        return { id = "Death Step", display = "Death Step", mastery = 0, shopFlag = "Death Step", owned = false, reqSea = 2 }, ""
+                    end
+                else
+                    if frags < 5000 then addBlockNote(string.format("Need Death Step (%d/5000F)", frags)) end
+                    if beli < 2500000 then addBlockNote(string.format("Need Death Step ($%s/$2.50M)", formatCompactNumber(beli))) end
+                end
+            else
+                addBlockNote("Death Step locked: Need Library Key (Sea 2)")
+            end
+        end
+    end
+
+    -- 3d) Sharkman Karate: Water Kung Fu >= 400 + Water Key / Given (Sea 2) + 2.5M Beli + 5,000F
+    if not (styleMasteries["Sharkman Karate"] and styleMasteries["Sharkman Karate"].Owned) then
+        local wkMas = (styleMasteries["Fishman Karate"] and styleMasteries["Fishman Karate"].Owned and styleMasteries["Fishman Karate"].Mastery) or 0
+        if wkMas >= 400 then
+            local hasKeyOrGiven = Runtime.SharkmanGivenKey or Runtime.HoldingWaterKey
+            if hasKeyOrGiven then
+                if beli >= 2500000 and frags >= 5000 then
+                    if isAvailable("Sharkman Karate") then
+                        return { id = "Sharkman Karate", display = "Sharkman Karate", mastery = 0, shopFlag = "Sharkman Karate", owned = false, reqSea = 2 }, ""
+                    end
+                else
+                    if frags < 5000 then addBlockNote(string.format("Need Sharkman (%d/5000F)", frags)) end
+                    if beli < 2500000 then addBlockNote(string.format("Need Sharkman ($%s/$2.50M)", formatCompactNumber(beli))) end
+                end
+            else
+                addBlockNote("Sharkman locked: Need Water Key (Sea 2)")
+            end
+        end
+    end
+
+    return nil, table.concat(blockNotes, " • ")
 end
 
 local function updateModeTimeouts()
@@ -1803,106 +1913,272 @@ local function updateModeTimeouts()
     if Runtime.CurrentMode == "EquipMelee" and Runtime.EquipAttemptStyleId then
         if Runtime.EquippedMeleeCanonical == Runtime.EquipAttemptStyleId then
             Runtime.EquipAttemptStyleId = nil
-        elseif (now - Runtime.EquipAttemptStart) > 75 then
-            Runtime.StyleEquipCooldowns[Runtime.EquipAttemptStyleId] = now + 300
-            warn("[KaitunLevel] EquipMelee timeout for " .. tostring(Runtime.EquipAttemptStyleId) .. " — cooling down 300s.")
+        elseif (now - Runtime.EquipAttemptStart) > 45 then
+            Runtime.StyleEquipCooldowns[Runtime.EquipAttemptStyleId] = now + 180
+            warn("[KaitunLevel] EquipMelee timeout for " .. tostring(Runtime.EquipAttemptStyleId) .. " — cooling down 180s.")
             Runtime.EquipAttemptStyleId = nil
         end
     elseif Runtime.CurrentMode == "UnlockDragonTalon" then
         if Runtime.HasDragonTalon then
             Runtime.DragonTalonRetryAfter = 0
-        elseif (not Runtime.HoldingFireEssence) and (now - Runtime.DragonTalonAttemptStart) > 60 then
+        elseif (not Runtime.HoldingFireEssence) and (now - Runtime.DragonTalonAttemptStart) > 45 then
             Runtime.DragonTalonRetryAfter = now + 180
         end
     end
 end
 
-local function needsIncompleteMeleeEquip()
+-- GATE 5: Mastery Cap Gate (< 400)
+local function checkMasteryCapGate()
     local st = getgenv().KaitunState
-    if not st.AutoGodhuman or Runtime.HasGodhuman then return false end
+    if not st.AutoGodhuman or Runtime.HasGodhuman then return false, nil end
     local target = Runtime.NextIncompleteStyle
-    if not target then return false end
+    if not target then return false, nil end
 
-    -- Always hold Dragon Breath first during Step 1 if Dragon Breath is < 400
-    if (not Runtime.HasDragonTalon) and target.id == "Dragon Claw" and Runtime.EquippedMeleeCanonical ~= "Dragon Claw" then
-        return true
-    end
-    -- If holding no melee or holding a melee already >= 400 Mastery, switch to incomplete melee
+    -- Force immediate rotation whenever no melee is held OR equipped melee Mastery >= 400!
     if (not Runtime.EquippedMelee) or (Runtime.EquippedMeleeMastery >= 400 and Runtime.EquippedMeleeCanonical ~= target.id) then
-        return true
+        return true, target
     end
-    return false
+    return false, nil
+end
+
+-- STRICT 6-STAGE PREREQUISITE GATE PIPELINE
+-- Order: 1. Sea Gate -> 2. Level Gate -> 3. Resource Gate -> 4. Prerequisite Gate -> 5. Mastery Cap Gate -> 6. Fallback Gate
+local function evaluateFireEssenceDragonTalonGates()
+    if Runtime.HasDragonTalon then
+        return false, nil, nil
+    end
+
+    local reasons = {}
+
+    -- Prerequisite Gate: Must own Dragon Breath AND have Dragon Breath >= 400 Mastery
+    if not Runtime.DragonBreathOwned then
+        if Runtime.Fragments < 1500 then
+            table.insert(reasons, string.format("Need Dragon Breath (%d/1500F)", Runtime.Fragments))
+        else
+            table.insert(reasons, "Need Buy Dragon Breath (1500F Ready)")
+        end
+    elseif Runtime.DragonBreathMastery < 400 then
+        table.insert(reasons, string.format("Need Dragon Breath 400 Mas (%d/400)", Runtime.DragonBreathMastery))
+    end
+
+    -- Level Gate: Haunted Castle Reborn Skeleton quest requires Level >= 1975
+    local levelOk = (Runtime.Level >= LEVEL_GATES.AutoBone)
+    if not levelOk then
+        table.insert(reasons, string.format("AutoBone locked: Lv %d < %d", Runtime.Level, LEVEL_GATES.AutoBone))
+    end
+
+    -- Resource Gate orientation for Dragon Talon purchase ($3M + 5,000F)
+    local hasTalonCurrency = (Runtime.Fragments >= 5000 and Runtime.Beli >= 3000000)
+    local currencyNote = nil
+    if not hasTalonCurrency then
+        local cParts = {}
+        if Runtime.Fragments < 5000 then
+            table.insert(cParts, string.format("Need Fragments (%d/5000F)", Runtime.Fragments))
+        end
+        if Runtime.Beli < 3000000 then
+            table.insert(cParts, string.format("Need Beli ($%s/$3.00M)", formatCompactNumber(Runtime.Beli)))
+        end
+        currencyNote = table.concat(cParts, ", ")
+    end
+
+    -- Only enter Fire Essence / Dragon Talon branch if Level >= 1975 AND Dragon Breath Owned >= 400 Mastery!
+    if (not Runtime.DragonBreathOwned) or (Runtime.DragonBreathMastery < 400) or (not levelOk) then
+        return false, nil, table.concat(reasons, " | ")
+    end
+
+    -- Sea Gate: Dragon Talon / Uzoth / Death King are in Sea 3
+    if not isSea3() then
+        if canProceedWithServerChange("Travel Sea 3 for Dragon Talon") then
+            return true, "TravelSea3", "Step 1: Travel Sea 3 (Fire Essence / Dragon Talon)"
+        end
+        return false, nil, "Hold Sea 3 Travel (Volatile Item)"
+    end
+
+    -- Ready to turn in Fire Essence / buy Dragon Talon at Uzoth ONLY when resources are met (or holding Fire Essence to hand to Uzoth)
+    if Runtime.HoldingFireEssence then
+        if hasTalonCurrency then
+            return true, "UnlockDragonTalon", "Step 1: Turning in Fire Essence & Buying Dragon Talon"
+        else
+            -- Hand Fire Essence to Uzoth once (unlocks permanent access), then avoid idling if currency is missing
+            if os.clock() >= Runtime.DragonTalonRetryAfter then
+                return true, "UnlockDragonTalon", "Step 1: Handing Fire Essence to Uzoth (" .. tostring(currencyNote) .. ")"
+            end
+            return false, nil, "Fire Essence given | " .. tostring(currencyNote)
+        end
+    end
+
+    if hasTalonCurrency and os.clock() >= Runtime.DragonTalonRetryAfter then
+        return true, "UnlockDragonTalon", "Step 1: Checking Uzoth Dragon Talon Unlock"
+    end
+
+    -- Eligible to hunt Fire Essence via AutoBone (Lv >= 1975 + Dragon Breath >= 400 + Sea 3); also earns Bones/Fragments/Beli
+    local huntNote = currencyNote and ("Hunting Fire Essence • " .. currencyNote) or "Hunting Fire Essence (AutoBone + Trade)"
+    return true, "AutoBone", huntNote
 end
 
 local function chooseDesiredMode()
     local st = getgenv().KaitunState
+    Runtime.GateBlockReason = ""
+    Runtime.GateStageName = ""
+
     if not st.EnableKaitun then
         return "OFF", "Master Switch OFF"
     end
 
-    -- Autonomous Godhuman Material-First Routing (100% Automatic for Sea 3 accounts Lv >= 1500)
-    -- Order: Hold <400 Melee -> Step 1 (Dragon Talon / Fire Essence) -> Step 2 (Materials) -> Step 3 (Mastery) -> Step 4 (Buy GH)
-    if st.AutoMasteryRouter and (Runtime.Level >= 1500) and (not Runtime.HasGodhuman) then
-        -- 1) Step 1: Unlock Dragon Talon (Fire Essence RNG + Uzoth)
-        if not Runtime.HasDragonTalon then
-            if not isSea3() then
-                if canProceedWithServerChange("Travel Sea 3 for Dragon Talon") then
-                    return "TravelSea3", "Step 1: Travel Sea 3 (Fire Essence / Dragon Talon)"
+    --Autonomous 6-Gate Godhuman Pipeline (Sea 3 Progression Lv >= 1500)
+    if st.AutoMasteryRouter and (Runtime.Level >= LEVEL_GATES.Sea3) and (not Runtime.HasGodhuman) then
+        local gateNotes = {}
+        local seenNotes = {}
+        local function pushGateNote(n)
+            if not n or n == "" then return end
+            for part in string.gmatch(n, "([^|•]+)") do
+                local clean = string.gsub(string.gsub(part, "^%s+", ""), "%s+$", "")
+                if clean ~= "" and not seenNotes[clean] then
+                    seenNotes[clean] = true
+                    table.insert(gateNotes, clean)
                 end
             end
-            if needsIncompleteMeleeEquip() then
-                return "EquipMelee", "Step 1: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
-            end
-            local canTryUzoth = Runtime.HoldingFireEssence
-                or (Runtime.DragonBreathMastery >= 400 and Runtime.Beli >= 3000000 and Runtime.Fragments >= 5000 and os.clock() >= Runtime.DragonTalonRetryAfter)
-            if canTryUzoth then
-                return "UnlockDragonTalon", "Step 1: Unlocking Dragon Talon at Uzoth"
-            end
-            return "AutoBone", "Step 1: Fire Essence (AutoBone + Trade)"
         end
 
-        -- 2) Step 2: Farm All 4 Godhuman Materials (20 Fish Tail, 20 Magma Ore, 10 Mystic Droplet, 10 Dragon Scale)
+        -- ====================================================================
+        -- GATE 5 (PRE-TICK ENFORCEMENT): MASTERY CAP GATE (< 400)
+        -- Immediately rotate off any equipped melee at >= 400 Mastery (e.g., Water Kung Fu 588/400)
+        -- ====================================================================
+        local mustRotateMelee, rotateTarget = checkMasteryCapGate()
+        if mustRotateMelee and rotateTarget then
+            pushGateNote(Runtime.StyleUnlockBlockNote)
+            -- Sea Gate check for V2 shop NPCs that live in a specific Sea (e.g. Death Step/Sharkman in Sea 2, Electric Claw in Sea 3)
+            local curSea = getCurrentSeaNumber()
+            if (not rotateTarget.owned) and rotateTarget.reqSea and rotateTarget.reqSea ~= curSea then
+                if rotateTarget.reqSea == 2 and canProceedWithServerChange("Travel Sea 2 to buy " .. rotateTarget.display) then
+                    Runtime.GateStageName = "Sea Gate -> Buy " .. rotateTarget.display
+                    return "TravelSea2", "Sea Gate: Travel Sea 2 -> Buy " .. rotateTarget.display
+                elseif rotateTarget.reqSea == 3 and canProceedWithServerChange("Travel Sea 3 to buy " .. rotateTarget.display) then
+                    Runtime.GateStageName = "Sea Gate -> Buy " .. rotateTarget.display
+                    return "TravelSea3", "Sea Gate: Travel Sea 3 -> Buy " .. rotateTarget.display
+                end
+            else
+                Runtime.GateStageName = "Mastery Cap <400"
+                Runtime.GateBlockReason = table.concat(gateNotes, " | ")
+                return "EquipMelee", string.format("Rotate >=400 Melee -> %s (%d/400)", rotateTarget.display, rotateTarget.mastery)
+            end
+        end
+
+        -- ====================================================================
+        -- STEP 1: FIRE ESSENCE & DRAGON TALON (GATED BY SEA + LV >= 1975 + DRAGON BREATH >= 400 + RESOURCES)
+        -- ====================================================================
+        if not Runtime.HasDragonTalon then
+            local feEligible, feMode, feNote = evaluateFireEssenceDragonTalonGates()
+            if feEligible and feMode then
+                Runtime.GateStageName = "Step 1: Fire Essence"
+                Runtime.GateBlockReason = feNote or ""
+                return feMode, feNote
+            else
+                pushGateNote(feNote)
+            end
+        end
+
+        pushGateNote(Runtime.StyleUnlockBlockNote)
+
+        -- ====================================================================
+        -- STEP 2: GODHUMAN MATERIALS (SEA GATE + MASTERY CAP <400 DISCIPLINE)
+        -- Only run cross-sea / dedicated FarmMaterial when either:
+        --   a) Holding an incomplete <400 Melee (so every material kill grants Mastery XP), OR
+        --   b) Dragon Talon is already unlocked / current Sea matches material while grinding
+        -- ====================================================================
+        local holdingUnder400 = Runtime.EquippedMelee and (Runtime.EquippedMeleeMastery < 400)
+        if Runtime.MissingMaterial and Runtime.HasDragonTalon and holdingUnder400 then
+            local mm = Runtime.MissingMaterial
+            local curSea = getCurrentSeaNumber()
+            -- Sea Gate: never run FarmMaterial for a Sea 2 item while in Sea 3 (or vice versa) without Sea Travel first!
+            if mm.sea ~= curSea then
+                -- Only cross-sea travel for materials once Sea 3 materials are done & level/prereqs justify leaving Sea 3, or Dragon Talon is done
+                if Runtime.HasDragonTalon then
+                    if mm.sea == 2 and canProceedWithServerChange("Travel Sea 2 for " .. mm.name) then
+                        Runtime.GateStageName = "Step 2: Sea Gate (Sea 2)"
+                        Runtime.GateBlockReason = table.concat(gateNotes, " | ")
+                        return "TravelSea2", string.format("Sea Gate: Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                    elseif mm.sea == 3 and canProceedWithServerChange("Travel Sea 3 for " .. mm.name) then
+                        Runtime.GateStageName = "Step 2: Sea Gate (Sea 3)"
+                        Runtime.GateBlockReason = table.concat(gateNotes, " | ")
+                        return "TravelSea3", string.format("Sea Gate: Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                    end
+                end
+            else
+                Runtime.GateStageName = "Step 2: Material"
+                Runtime.GateBlockReason = table.concat(gateNotes, " | ")
+                return "FarmMaterial", string.format("Step 2: Material %s (%d/%d)", mm.name, mm.have, mm.required)
+            end
+        end
+
+        -- Sea Gate: Ensure we are back in Sea 3 for high-EXP Level / Mastery / Endgame farming
+        if not isSea3() then
+            if canProceedWithServerChange("Return to Sea 3") then
+                Runtime.GateStageName = "Sea Gate -> Sea 3"
+                return "TravelSea3", "Sea Gate: Return to Sea 3"
+            end
+        end
+
+        -- ====================================================================
+        -- STEP 3 & GATE 6 (FALLBACK GATE): MASTERY / LEVEL / CURRENCY GRIND
+        -- Strictly respects Level Gates: AutoBone >= 1975, AutoKatakuri >= 2075; otherwise AuraFarm (300)
+        -- ====================================================================
+        if Runtime.StylesReadyCount < 9 then
+            Runtime.GateStageName = string.format("Mastery %d/9", Runtime.StylesReadyCount)
+            Runtime.GateBlockReason = table.concat(gateNotes, " | ")
+
+            if Runtime.Level < Runtime.MaxGrindLevel then
+                return "AuraFarm", string.format("AuraFarm (Lv %d/%d)", Runtime.Level, Runtime.MaxGrindLevel)
+            end
+
+            -- Level >= MaxGrindLevel (2800): check Level Gates for Katakuri (2075) & AutoBone (1975)
+            if (Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident)) and isSea3() and Runtime.Level >= LEVEL_GATES.AutoKatakuri then
+                return "AutoKatakuri", "Step 3: Max Lv -> AutoKatakuri"
+            elseif isSea3() and Runtime.Level >= LEVEL_GATES.AutoBone then
+                return "AutoBone", "Step 3: Max Lv -> AutoBone"
+            else
+                return "AuraFarm", "Fallback Gate -> AuraFarm"
+            end
+        end
+
+        -- Check if any cross-sea Godhuman material is still missing before Step 4
         if Runtime.MissingMaterial then
             local mm = Runtime.MissingMaterial
             local curSea = getCurrentSeaNumber()
             if mm.sea ~= curSea then
                 if mm.sea == 2 and canProceedWithServerChange("Travel Sea 2 for " .. mm.name) then
-                    return "TravelSea2", string.format("Step 2: Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                    Runtime.GateStageName = "Step 2: Sea Gate (Sea 2)"
+                    return "TravelSea2", string.format("Sea Gate: Travel Sea 2 -> %s (%d/%d)", mm.name, mm.have, mm.required)
                 elseif mm.sea == 3 and canProceedWithServerChange("Travel Sea 3 for " .. mm.name) then
-                    return "TravelSea3", string.format("Step 2: Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required)
+                    Runtime.GateStageName = "Step 2: Sea Gate (Sea 3)"
+                    return "TravelSea3", string.format("Sea Gate: Travel Sea 3 -> %s (%d/%d)", mm.name, mm.have, mm.required)
                 end
-            end
-            if needsIncompleteMeleeEquip() then
-                return "EquipMelee", "Step 2: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
-            end
-            return "FarmMaterial", string.format("Step 2: Material %s (%d/%d)", mm.name, mm.have, mm.required)
-        end
-
-        -- Return to Sea 3 once all cross-sea materials are finished
-        if not isSea3() then
-            if canProceedWithServerChange("Return to Sea 3 for Mastery/Godhuman") then
-                return "TravelSea3", "Step 3: Return to Sea 3"
-            end
-        end
-
-        -- 3) Step 3: Finish Remaining < 400 Mastery Across All 9 Styles
-        if Runtime.StylesReadyCount < 9 then
-            if needsIncompleteMeleeEquip() then
-                return "EquipMelee", "Step 3: Equip <400 Melee (" .. tostring(Runtime.NextIncompleteStyle.display) .. ")"
-            end
-            if Runtime.Level < Runtime.MaxGrindLevel then
-                return "AuraFarm", string.format("Step 3: Mastery (Lv %d<%d -> Aura Farm 300)", Runtime.Level, Runtime.MaxGrindLevel)
-            elseif Runtime.MirrorCount == 0 or (not Runtime.HasSpikeyTrident) then
-                return "AutoKatakuri", "Step 3: Mastery (Max Lv -> AutoKatakuri)"
             else
-                return "AutoBone", "Step 3: Mastery (Max Lv -> AutoBone)"
+                Runtime.GateStageName = "Step 2: Material"
+                return "FarmMaterial", string.format("Step 2: Material %s (%d/%d)", mm.name, mm.have, mm.required)
             end
         end
 
-        -- 4) Step 4: All 9 Styles >= 400 + All Materials Ready -> Farm Missing Currency or Buy Godhuman
+        -- ====================================================================
+        -- STEP 4: BUY GODHUMAN (RESOURCE GATE: $5M BELI + 5,000 FRAGMENTS)
+        -- ====================================================================
         if Runtime.Beli < 5000000 or Runtime.Fragments < 5000 then
-            return "AutoBone", "Step 4: Farming Beli/Fragments for Godhuman"
+            local missCur = {}
+            if Runtime.Beli < 5000000 then
+                table.insert(missCur, string.format("Need Beli ($%s/$5.00M)", formatCompactNumber(Runtime.Beli)))
+            end
+            if Runtime.Fragments < 5000 then
+                table.insert(missCur, string.format("Need Fragments (%d/5000F)", Runtime.Fragments))
+            end
+            Runtime.GateStageName = "Step 4: Resource Gate"
+            Runtime.GateBlockReason = table.concat(missCur, " • ")
+            if isSea3() and Runtime.Level >= LEVEL_GATES.AutoBone then
+                return "AutoBone", "Step 4: Farming Beli/Fragments (AutoBone)"
+            end
+            return "AuraFarm", "Step 4: Fallback AuraFarm for Beli/Level"
         end
+
+        Runtime.GateStageName = "Step 4: Buy Godhuman"
         return "UnlockGodhuman", "Step 4: Buying Godhuman at Ancient Monk"
     end
 
@@ -2009,18 +2285,42 @@ task.spawn(function()
             local dtData = snap.Melees["Dragon Talon"]
             local hasDT = (dtData and dtData.Owned == true) or false
             Runtime.HasDragonTalon = hasDT
+            Runtime.DragonBreathOwned = (styleMasteries["Dragon Claw"] and styleMasteries["Dragon Claw"].Owned == true) or false
             Runtime.DragonBreathMastery = (styleMasteries["Dragon Claw"] and styleMasteries["Dragon Claw"].Mastery) or 0
 
-            local hasFE = false
+            local hasFE, hasLibKey, hasWaterKey = false, false, false
             for _, vName in ipairs(snap.VolatileList) do
                 if vName == "Fire Essence" then
                     hasFE = true
-                    break
+                elseif vName == "Library Key" then
+                    hasLibKey = true
+                elseif vName == "Water Key" or vName == "Hidden Key" then
+                    if vName == "Water Key" then hasWaterKey = true end
                 end
             end
+            if snap.Items["Water Key"] and snap.Items["Water Key"].Owned then hasWaterKey = true end
+            if snap.Items["Library Key"] and snap.Items["Library Key"].Owned then hasLibKey = true end
             Runtime.HoldingFireEssence = hasFE
+            Runtime.HoldingLibraryKey = hasLibKey
+            Runtime.HoldingWaterKey = hasWaterKey
 
-            nextIncomplete = selectPriorityIncompleteStyle(styleMasteries, beli, frags, hasDT)
+            -- Read-only player data flags for Death Step door & Sharkman Water Key turn-in (if exposed under lp.Data)
+            pcall(function()
+                if data then
+                    local dsFlag = data:FindFirstChild("DeathStepDoor") or data:FindFirstChild("UnlockDeathStep")
+                    if dsFlag and (dsFlag.Value == true or tonumber(dsFlag.Value) == 1) then
+                        Runtime.DeathStepDoorOpen = true
+                    end
+                    local skFlag = data:FindFirstChild("WaterKeyGiven") or data:FindFirstChild("UnlockSharkman")
+                    if skFlag and (skFlag.Value == true or tonumber(skFlag.Value) == 1) then
+                        Runtime.SharkmanGivenKey = true
+                    end
+                end
+            end)
+
+            local styleBlockNote = ""
+            nextIncomplete, styleBlockNote = selectPriorityIncompleteStyle(styleMasteries, beli, frags)
+            Runtime.StyleUnlockBlockNote = styleBlockNote
             if snap.EquippedMelee then
                 focusName = snap.EquippedMelee
                 focusMas = snap.EquippedMeleeMastery
