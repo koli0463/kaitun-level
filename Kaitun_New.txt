@@ -1,0 +1,187 @@
+local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+if q and not getgenv().__KAITUN_QUEUED then
+    getgenv().__KAITUN_QUEUED = true
+    q('loadstring(game:HttpGet("https://raw.githubusercontent.com/koli0463/kaitun-level/main/Kaitun_New.txt"))()')
+end
+
+repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer
+setfpscap(30)
+-- Chi cho phep chay trong Blox Fruits (GameId dung chung cho moi Sea)
+local BLOX_FRUITS_GAME_ID = 994732206
+if game.GameId ~= BLOX_FRUITS_GAME_ID then
+    warn("[Kaitun] Script chi chay trong Blox Fruits!")
+    return
+end
+local P = game:GetService("Players").LocalPlayer
+local R = game:GetService("RunService")
+local S = game:GetService("Stats")
+
+getgenv().Key = "64f00fbe7611e284be4acb47"
+getgenv().__BANANA_SCRIPT_ROUTE = "kaitunbf"
+
+Config = {
+    Team = "Pirates",
+
+    FastTween = true,
+    AutoHop = true,
+    HopWhenIdle = false, 
+
+    FpsBoost = true,
+    FpsCap = 30,
+    BlockAcc = true,
+    BlackScreen = true,
+
+    AutoScript = true,
+    AutoRejoinDisconnect = true,
+    AutoDodgeSkillMobs = true,
+
+    ["Teleport Y"] = true,
+    ["Distance Teleport Y"] = 800,
+    ["Health %"] = 40,
+
+    ["Random Devil Fruit"] = true,
+    ["Auto Store Fruit"] = true,
+
+    FarmBoneForx2EXP = true,
+
+    WebhookEnabled = true,
+    WebhookUrl = "https://discord.com/api/webhooks/1585265890658623509/T95v8ki6raSShTMi4Y03pxBCb6F_i8cqCSVOIvyF147fMtSpCYVBpQJVpDCLlLpznvQi",
+    WebhookIntervalMinutes = 60,
+
+    GetItems = {
+        Sword = {
+            ["Saber"] = true,
+            ["Gravity Blade"] = true,
+            ["Bisento"] = true,
+            ["Midnight Blade"] = true,
+            ["Buddy Sword"] = true,
+            ["Spikey Trident"] = true,
+            ["Hallow Scythe"] = true,
+            ["Cursed Dual Katana"] = true
+        },
+        Gun = {
+            ["Serpent Bow"] = true,
+            ["Skull Guitar"] = true,
+            ["Kabucha"] = true,
+        },
+        Accessory = {
+            ["Ghoul Mask"] = true,
+            ["Pilot Helmet"] = true,
+            ["Lei"] = true
+        },
+        Race = {
+            ["Race V2"] = true,
+            ["Race V3"] = true
+        }
+    },
+
+    BuyHaki = {
+        ["Enhancement"] = true,
+        ["Skyjump"] = true,
+        ["Flash Step"] = true,
+        ["Observation"] = true,
+        ["Legendary Haki"] = true
+    }
+}
+
+-- Compact Rainbow FPS / Ping HUD
+local PlayerGui = P:WaitForChild("PlayerGui")
+
+if getgenv().__HIEW_HUD_CONNECTION then
+    getgenv().__HIEW_HUD_CONNECTION:Disconnect()
+    getgenv().__HIEW_HUD_CONNECTION = nil
+end
+
+local OldHUD = PlayerGui:FindFirstChild("HiewHUD")
+if OldHUD then
+    OldHUD:Destroy()
+end
+
+local G = Instance.new("ScreenGui")
+G.Name = "HiewHUD"
+G.ResetOnSpawn = false
+G.IgnoreGuiInset = true
+G.DisplayOrder = 9999
+G.Parent = PlayerGui
+
+local Frame = Instance.new("Frame")
+Frame.Name = "StatusPanel"
+Frame.Size = UDim2.fromOffset(190, 30)
+Frame.Position = UDim2.new(0, 10, 0, 92)
+Frame.BackgroundColor3 = Color3.fromRGB(12, 16, 25)
+Frame.BackgroundTransparency = 0.12
+Frame.BorderSizePixel = 0
+Frame.Parent = G
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 7)
+Corner.Parent = Frame
+
+local Border = Instance.new("UIStroke")
+Border.Thickness = 1.5
+Border.Transparency = 0.05
+Border.Parent = Frame
+
+local BorderGradient = Instance.new("UIGradient")
+BorderGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 45, 75)),
+    ColorSequenceKeypoint.new(0.20, Color3.fromRGB(255, 190, 45)),
+    ColorSequenceKeypoint.new(0.40, Color3.fromRGB(110, 255, 90)),
+    ColorSequenceKeypoint.new(0.60, Color3.fromRGB(40, 220, 255)),
+    ColorSequenceKeypoint.new(0.80, Color3.fromRGB(100, 105, 255)),
+    ColorSequenceKeypoint.new(1.00, Color3.fromRGB(235, 70, 255))
+})
+BorderGradient.Parent = Border
+
+local T = Instance.new("TextLabel")
+T.Name = "StatsText"
+T.Size = UDim2.new(1, -12, 1, 0)
+T.Position = UDim2.fromOffset(6, 0)
+T.BackgroundTransparency = 1
+T.Text = "FPS: --  |  PING: -- ms"
+T.TextColor3 = Color3.fromRGB(255, 255, 255)
+T.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+T.TextStrokeTransparency = 0.25
+T.TextSize = 13
+T.Font = Enum.Font.GothamBold
+T.TextXAlignment = Enum.TextXAlignment.Center
+T.Parent = Frame
+
+local TextGradient = Instance.new("UIGradient")
+TextGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 95, 110)),
+    ColorSequenceKeypoint.new(0.20, Color3.fromRGB(255, 215, 95)),
+    ColorSequenceKeypoint.new(0.40, Color3.fromRGB(135, 255, 125)),
+    ColorSequenceKeypoint.new(0.60, Color3.fromRGB(100, 235, 255)),
+    ColorSequenceKeypoint.new(0.80, Color3.fromRGB(145, 155, 255)),
+    ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 125, 245))
+})
+TextGradient.Parent = T
+
+local F, E = 0, 0
+local Connection = R.RenderStepped:Connect(function(dt)
+    F += 1
+    E += dt
+    TextGradient.Rotation = (TextGradient.Rotation + dt * 55) % 360
+    BorderGradient.Rotation = (BorderGradient.Rotation + dt * 55) % 360
+
+    if E >= 1 then
+        local Ping = "--"
+        pcall(function()
+            Ping = tostring(math.floor(
+                S.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5
+            ))
+        end)
+
+        T.Text = ("FPS: %d  |  PING: %s ms"):format(
+            math.floor(F / E + 0.5), Ping
+        )
+        F, E = 0, 0
+    end
+end)
+
+getgenv().__HIEW_HUD_CONNECTION = Connection
+
+return loadstring(
+    game:HttpGet("https://banana-hub.xyz/loader/banana.lua")
+)()
